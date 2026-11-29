@@ -13,7 +13,7 @@ import {
 } from "@/app/pos/membership-actions";
 import { suggestCustomersAction } from "@/app/pos/loyalty-actions";
 import { unwrap } from "@/lib/actionResult";
-import { Btn, Empty, Modal, Stat, Tabs, card, cx, downloadCsv, field, labelCls, rupee, within } from "./loyaltyKit";
+import { Btn, Empty, Modal, Tabs, card, cx, downloadCsv, field, labelCls, rupee, within } from "./loyaltyKit";
 import { ALL_TIME, FilterCard, FilterSelect, FilterText, PeriodBar, rangeFor, type PeriodState } from "./filterBar";
 import MembershipMessages, { exportMessages, useMessageFilters } from "./MembershipMessages";
 import MembershipAnalytics, { type DatedSalesBill } from "./MembershipAnalytics";
@@ -168,16 +168,9 @@ export default function MembershipPanel({
   }, [setData]);
 
   const today = todayIST();
-  const { members, plans, revenue, settings, events, messages } = data;
+  const { members, plans, settings, events, messages } = data;
   const stats = useMemo(() => customerStats(bills, settings.basis), [bills, settings.basis]);
   const pros = useMemo(() => prospects({ plans, members, stats }), [plans, members, stats]);
-  const eligibleNow = pros.filter((p) => p.status === "eligible");
-
-  const counts = useMemo(() => {
-    let active = 0;
-    for (const m of members) if (stateOf(m, today) === "active") active++;
-    return { active };
-  }, [members, today]);
 
   const expiring = useMemo(
     () =>
@@ -281,13 +274,6 @@ export default function MembershipPanel({
         </div>
       </div>
 
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat label="Total members" value={members.length.toLocaleString("en-IN")} hint="registered so far" />
-        <Stat label="Active members" value={counts.active.toLocaleString("en-IN")} tone="green" hint="valid today" />
-        <Stat label="Expiring soon" value={expiring.length.toLocaleString("en-IN")} tone="amber" hint="within 14 days" />
-        <Stat label="Eligible customers" value={eligibleNow.length.toLocaleString("en-IN")} tone="green" hint="not enrolled yet" />
-        <Stat label="Membership revenue" value={rupee(revenue)} tone="red" hint="fees collected" />
-      </div>
 
       <Tabs value={tab} onChange={setTab}
         options={[
