@@ -3,7 +3,7 @@
 import { requireAdmin, requireStaff } from "@/lib/auth";
 import { run } from "@/lib/actionResult";
 import * as m from "@/lib/membership";
-import type { MemberSettings, PaymentStatus, Source } from "@/lib/membershipTypes";
+import type { MemberSettings, PayMethod, PaymentStatus, Source } from "@/lib/membershipTypes";
 
 /* Staff can register, renew, upgrade and switch members on or off, and send the WhatsApp messages.
    Only the admin manages the plans, the settings and promotions. */
@@ -15,13 +15,13 @@ export async function registerMemberAction(i: m.RegisterInput) {
   await requireStaff();
   return run(() => m.registerMember(i));
 }
-export async function renewMemberAction(id: string, planId: string, payment: PaymentStatus) {
+export async function renewMemberAction(id: string, planId: string, payment: PaymentStatus, dueDate?: string | null) {
   await requireStaff();
-  return run(() => m.renewMember(id, planId, payment));
+  return run(() => m.renewMember(id, planId, payment, "manual", dueDate));
 }
-export async function upgradeMemberAction(id: string, planId: string, payment: PaymentStatus, source: Source = "manual") {
+export async function upgradeMemberAction(id: string, planId: string, payment: PaymentStatus, source: Source = "manual", dueDate?: string | null) {
   await requireStaff();
-  return run(() => m.upgradeMember(id, planId, payment, source));
+  return run(() => m.upgradeMember(id, planId, payment, source, dueDate));
 }
 export async function enrollFromBillingAction(i: m.BillingEnroll) {
   await requireStaff();
@@ -31,9 +31,13 @@ export async function setMemberStatusAction(id: string, active: boolean) {
   await requireStaff();
   return run(() => m.setMemberStatus(id, active));
 }
-export async function markMemberPaidAction(id: string) {
+export async function markMemberPaidAction(id: string, method: PayMethod = "cash", note = "") {
   await requireStaff();
-  return run(() => m.markPaid(id));
+  return run(() => m.markPaid(id, method, note));
+}
+export async function setFeeDueAction(id: string, dueDate: string) {
+  await requireStaff();
+  return run(() => m.setFeeDue(id, dueDate));
 }
 export async function savePlanAction(i: m.PlanInput) {
   await requireAdmin();
@@ -46,6 +50,14 @@ export async function saveMembershipSettingsAction(s: MemberSettings) {
 export async function markMessageAction(id: string, status: "sent" | "failed" | "pending") {
   await requireStaff();
   return run(() => m.markMessage(id, status));
+}
+export async function markMessagesAction(ids: string[], status: "sent" | "failed" | "pending") {
+  await requireStaff();
+  return run(() => m.markMessages(ids.slice(0, 500), status));
+}
+export async function deleteMessagesAction(ids: string[]) {
+  await requireStaff();
+  return run(() => m.deleteMessages(ids.slice(0, 500)));
 }
 export async function eligibilityMessageAction(phone: string, name: string, planId: string) {
   await requireStaff();

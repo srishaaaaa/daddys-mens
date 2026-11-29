@@ -55,6 +55,8 @@ export type Member = {
   /** yyyy-mm-dd; null = never expires (memberships from before plans existed) */
   expiresAt: string | null;
   paymentStatus: PaymentStatus;
+  /** yyyy-mm-dd the pending fee should be paid by (null = no date, or the fee is paid) */
+  feeDueDate: string | null;
   /** optional yyyy-mm-dd (only the day and month are used) */
   birthday: string | null;
   /** switched off by staff */
@@ -77,9 +79,16 @@ export type MemberSettings = {
   countCurrentBill: boolean;
   /** days before expiry to remind (0 = on the day) */
   reminderDays: number[];
+  /** pop up an alert when a pending fee reaches its due date */
+  feeAlerts: boolean;
+  /** a pending fee is due this many days after joining / renewing, unless another date is picked */
+  feeDueDays: number;
+  /** prepare a WhatsApp fee reminder when a pending fee becomes due */
+  msgFee: boolean;
 };
 export const DEFAULT_SETTINGS: MemberSettings = {
   basis: "net", msgActivation: true, msgUpgrade: true, msgRenewal: true, msgExpiry: true, msgEligibility: true, msgOffers: true, countCurrentBill: true, reminderDays: [7, 3, 0],
+  feeAlerts: true, feeDueDays: 7, msgFee: true,
 };
 
 export type MemberEvent = {
@@ -92,9 +101,11 @@ export type MemberEvent = {
   status: PaymentStatus;
   source: Source;
   at: string; // ISO
+  /** how a collected fee was paid (fees recorded before this existed have none) */
+  method?: PayMethod | null;
 };
 
-export type MessageKind = "activation" | "upgrade" | "renewal" | "expiry" | "eligibility" | "offer";
+export type MessageKind = "activation" | "upgrade" | "renewal" | "expiry" | "eligibility" | "offer" | "fee";
 export type MemberMessage = {
   id: string;
   memberId: string | null;
@@ -282,4 +293,15 @@ export function prospects(args: { plans: Plan[]; members: Member[]; stats: Map<s
     else if (near) out.push(near);
   }
   return out.sort((a, b) => (a.status === b.status ? a.remaining - b.remaining : a.status === "eligible" ? -1 : 1));
+}
+
+export type PayMethod = "cash" | "upi" | "card";
+export const PAY_METHOD_LABEL: Record<PayMethod, string> = { cash: "Cash", upi: "UPI / GPay", card: "Card" };
+
+/** Members whose pending fee has reached its due date (oldest due first). Fees without a date are not "due". */
+export function feesDue(members: Member[], today = todayIST()): (Member & { feeDueDate: string; overdueDays: number })[] {
+  return members
+    .filter((m): m is Member & { feeDueDate: string } => m.paymentStatus === "pending" && !m.off && !!m.feeDueDate && m.feeDueDate <= today)
+    .map((m) => ({ ...m, overdueDays: daysBetween(m.feeDueDate, today) }))
+    .sort((a, b) => a.feeDueDate.localeCompare(b.feeDueDate));
 }

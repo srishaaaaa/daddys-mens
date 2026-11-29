@@ -1,19 +1,23 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { IdCard, MessageCircle, Pencil, Plus, Printer, RefreshCw, Settings2, SlidersHorizontal, TrendingUp } from "lucide-react";
+import { AlertTriangle, IdCard, IndianRupee, MessageCircle, Pencil, Plus, Printer, RefreshCw, Settings2, SlidersHorizontal, TrendingUp } from "lucide-react";
 import {
-  addMonths, billValue, customerStats, daysBetween, fmtYmd, monthsLabel, prospects, rank, stateOf, todayIST,
+  PAY_METHOD_LABEL, addMonths, billValue, customerStats, daysBetween, feesDue, fmtYmd, monthsLabel, prospects, rank, stateOf, todayIST,
   type Bill, type Eligibility, type Member, type MemberEvent, type MemberMessage, type MemberSettings, type MemberState, type Overview, type PaymentStatus, type Plan, type Source,
 } from "@/lib/membershipTypes";
-import { KIND_LABEL, waLink } from "@/lib/membershipMessages";
+import { waLink } from "@/lib/membershipMessages";
 import {
-  markMemberPaidAction, markMessageAction, membershipOverviewAction, queueOfferAction, registerMemberAction, renewMemberAction, savePlanAction,
+  markMessageAction, membershipOverviewAction, queueOfferAction, registerMemberAction, renewMemberAction, savePlanAction,
   saveMembershipSettingsAction, setMemberStatusAction, upgradeMemberAction, eligibilityMessageAction,
 } from "@/app/pos/membership-actions";
 import { suggestCustomersAction } from "@/app/pos/loyalty-actions";
 import { unwrap } from "@/lib/actionResult";
-import { Btn, Empty, Modal, SearchInput, Stat, card, cx, field, labelCls, rupee } from "./loyaltyKit";
+import { Btn, Empty, Modal, Stat, Tabs, card, cx, downloadCsv, field, labelCls, rupee, within } from "./loyaltyKit";
+import { ALL_TIME, FilterCard, FilterSelect, FilterText, PeriodBar, rangeFor, type PeriodState } from "./filterBar";
+import MembershipMessages, { exportMessages, useMessageFilters } from "./MembershipMessages";
+import MembershipAnalytics, { type DatedSalesBill } from "./MembershipAnalytics";
+import { CollectFeeModal, dueLabel, feeReminder, owedFor, type UpiInfo } from "./FeeAlerts";
 
 /* Membership: plans (with eligibility rules, fee, validity, discount and offers), members, renewals and upgrades,
    customers who qualify, WhatsApp messages, and the printable card. The member discount is applied in Billing.
@@ -27,7 +31,40 @@ const STATE_STYLE: Record<MemberState, string> = {
 export const StatePill = ({ s }: { s: MemberState }) => (
   <span className={cx("inline-block rounded-full border px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wider", STATE_STYLE[s])}>{s}</span>
 );
-const PendingPill = () => <span className="inline-block rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[9px] font-black uppercase tracking-wider text-amber-800">Fee pending</span>;
+const PendingPill = ({ due }: { due?: string | null }) => {
+  const late = !!due && due <= todayIST();
+  return (
+    <span className={cx("inline-block rounded-full border px-2 py-0.5 text-[9px] font-black uppercase tracking-wider", late ? "border-red-200 bg-red-50 text-red-700" : "border-amber-200 bg-amber-50 text-amber-800")}>
+      {late ? `Fee ${dueLabel(due as string)}` : due ? `Fee due ${fmtYmd(due)}` : "Fee pending"}
+    </span>
+  );
+};
+
+/** The fee fields shared by Register, Renew and Upgrade: paid or pending, and when pending, the date to pay by. */
+function FeeFields({ payment, setPayment, due, setDue, fee }: { payment: PaymentStatus; setPayment: (p: PaymentStatus) => void; due: string; setDue: (d: string) => void; fee?: number }) {
+  return (
+    <div className={cx("grid gap-3", payment === "pending" ? "grid-cols-2" : "grid-cols-1")}>
+      <div>
+        <label className={labelCls}>Fee</label>
+        <select className={field} value={payment} onChange={(e) => setPayment(e.target.value as PaymentStatus)}>
+          <option value="paid">Paid{fee ? ` · ${rupee(fee)}` : ""}</option>
+          <option value="pending">Pending (pay later)</option>
+        </select>
+      </div>
+      {payment === "pending" && (
+        <div>
+          <label className={labelCls}>Pay by</label>
+          <input className={field} type="date" required value={due} min={todayIST()} onChange={(e) => setDue(e.target.value)} />
+        </div>
+      )}
+    </div>
+  );
+}
+const plusDays = (n: number) => {
+  const d = new Date(`${todayIST()}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
 
 export type Result = { member: Member; revenueDelta: number; event?: MemberEvent; message?: MemberMessage | null };
 export type BillRow = Bill & { name: string };
@@ -39,7 +76,7 @@ export function applyResult(d: Overview, r: Result): Overview {
     ...d,
     members: has ? d.members.map((m) => (m.id === r.member.id ? r.member : m)) : [r.member, ...d.members],
     revenue: d.revenue + r.revenueDelta,
-    events: r.event ? [r.event, ...d.events] : d.events,
+    events: r.event ? [r.event, ...d.events.filter((e) => e.id !== r.event!.id)] : d.events,
     messages: r.message ? [r.message, ...d.messages.filter((x) => x.id !== r.message!.id)] : d.messages,
   };
 }
@@ -96,17 +133,23 @@ function printCard(m: Member, shop: string) {
 
 /* ------------------------------------------------------------------ the panel */
 export default function MembershipPanel({
-  shop, admin, data, setData, bills, categories, productNames,
-}: { shop: string; admin: boolean; data: Overview; setData: React.Dispatch<React.SetStateAction<Overview>>; bills: BillRow[]; categories: string[]; productNames: string[] }) {
+  shop, admin, data, setData, bills, sales, categories, productNames, upi = null,
+}: { shop: string; admin: boolean; data: Overview; setData: React.Dispatch<React.SetStateAction<Overview>>; bills: BillRow[]; sales: DatedSalesBill[]; categories: string[]; productNames: string[]; upi?: UpiInfo }) {
   const [loaded, setLoaded] = useState(data.members.length > 0 || data.plans.length > 0);
-  const [q, setQ] = useState("");
+  const [tab, setTab] = useState<"members" | "messages" | "analytics">("members");
+  const [period, setPeriod] = useState<PeriodState>(ALL_TIME);
+  const [fId, setFId] = useState("");
+  const [fName, setFName] = useState("");
+  const [fPhone, setFPhone] = useState("");
+  const [fPlan, setFPlan] = useState("all");
+  const [fState, setFState] = useState<"all" | MemberState | "pending" | "overdue">("all");
+  const [collecting, setCollecting] = useState<Member | null>(null);
   const [registering, setRegistering] = useState<null | { phone?: string; name?: string; planId?: string; source?: Source }>(null);
   const [renewing, setRenewing] = useState<Member | null>(null);
   const [upgrading, setUpgrading] = useState<Member | null>(null);
   const [plansOpen, setPlansOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [offerOpen, setOfferOpen] = useState(false);
-  const [showSent, setShowSent] = useState(false);
   const [openId, setOpenId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -144,12 +187,43 @@ export default function MembershipPanel({
     [members, today],
   );
 
+  const range = useMemo(() => rangeFor(period), [period]);
+  const periodLabel = period.period === "all" ? "All time" : period.period === "today" ? "Today" : period.period === "week" ? "This week" : period.period === "month" ? "This month" : period.period === "year" ? "This year" : "Chosen dates";
+
+  /** Members who joined in the chosen period and match the search card. */
   const shown = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    if (!t) return members;
-    const d = t.replace(/\D/g, "");
-    return members.filter((m) => m.name.toLowerCase().includes(t) || m.memberNo.toLowerCase().includes(t) || (d.length >= 2 && m.phone.includes(d)));
-  }, [members, q]);
+    const id = fId.trim().toLowerCase();
+    const n = fName.trim().toLowerCase();
+    const d = fPhone.replace(/\D/g, "");
+    return members.filter(
+      (m) =>
+        within(new Date(m.joinedAt).getTime(), range) &&
+        (!id || m.memberNo.toLowerCase().includes(id)) &&
+        (!n || m.name.toLowerCase().includes(n)) &&
+        (!d || m.phone.includes(d)) &&
+        (fPlan === "all" || (m.planId ?? "") === fPlan) &&
+        (fState === "all" ||
+          (fState === "pending" ? m.paymentStatus === "pending" : fState === "overdue" ? m.paymentStatus === "pending" && !!m.feeDueDate && m.feeDueDate <= today : stateOf(m, today) === fState)),
+    );
+  }, [members, range, fId, fName, fPhone, fPlan, fState, today]);
+  const filtering = !!(fId || fName || fPhone || fPlan !== "all" || fState !== "all" || period.period !== "all");
+  const clearFilters = () => {
+    setFId("");
+    setFName("");
+    setFPhone("");
+    setFPlan("all");
+    setFState("all");
+    setPeriod(ALL_TIME);
+  };
+
+  const msgF = useMessageFilters(messages, period);
+  const periodSales = useMemo(() => sales.filter((b) => within(new Date(b.date).getTime(), range)), [sales, range]);
+
+  const exportMembers = () =>
+    downloadCsv("members", [
+      ["Member ID", "Customer", "Phone", "Plan", "Discount %", "Joined", "Expires", "Status", "Fee", "Fee due", "Joined via", "Purchases"],
+      ...shown.map((m) => [m.memberNo, m.name, m.phone, m.planName, m.discountPct, fmtYmd(m.joinedAt.slice(0, 10)), m.expiresAt ? fmtYmd(m.expiresAt) : "No expiry", stateOf(m, today), m.paymentStatus === "pending" ? "Pending" : "Paid", m.feeDueDate ? fmtYmd(m.feeDueDate) : "", SOURCE_LABEL[m.source], stats.get(m.phone)?.total ?? 0]),
+    ]);
 
   const open = members.find((m) => m.id === openId) ?? null;
   const take = (r: Result) => setData((d) => applyResult(d, r));
@@ -163,13 +237,7 @@ export default function MembershipPanel({
       alert(e instanceof Error ? e.message : "Could not change the membership.");
     }
   };
-  const markPaid = async (m: Member) => {
-    try {
-      take(await unwrap(markMemberPaidAction(m.id)));
-    } catch (e) {
-      alert(e instanceof Error ? e.message : "Could not update the payment.");
-    }
-  };
+  const dueFees = useMemo(() => feesDue(members, today), [members, today]);
 
   /** Opens the WhatsApp chat with the message, then records it as sent (or failed if the browser blocked it). */
   const send = async (m: MemberMessage) => {
@@ -220,6 +288,47 @@ export default function MembershipPanel({
         <Stat label="Eligible customers" value={eligibleNow.length.toLocaleString("en-IN")} tone="green" hint="not enrolled yet" />
         <Stat label="Membership revenue" value={rupee(revenue)} tone="red" hint="fees collected" />
       </div>
+
+      <Tabs value={tab} onChange={setTab}
+        options={[
+          { v: "members", t: `Members (${members.length})` },
+          { v: "messages", t: `WhatsApp messages${waiting.length ? ` (${waiting.length} waiting)` : ""}` },
+          ...(admin ? [{ v: "analytics" as const, t: "Analytics" }] : []),
+        ]} />
+
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <PeriodBar value={period} onChange={setPeriod}
+          onExport={tab === "members" ? exportMembers : tab === "messages" ? () => exportMessages(msgF.shown) : undefined}
+          exportDisabled={tab === "members" ? !shown.length : !msgF.shown.length} />
+        <p className="text-[11px] font-semibold text-black/50">
+          {tab === "members" ? "Period = date the member joined" : tab === "messages" ? "Period = date the message was prepared" : "Period applies to sales, joins, renewals, fees and messages"}
+        </p>
+      </div>
+
+      {tab === "messages" && <MembershipMessages f={msgF} admin={admin} setData={setData} onNewOffer={() => setOfferOpen(true)} />}
+
+      {tab === "analytics" && admin && <MembershipAnalytics data={data} allBills={bills} salesBills={periodSales} range={range} label={periodLabel} bare />}
+
+      {tab === "members" && (<>
+
+      {dueFees.length > 0 && (
+        <div className="mb-4 rounded-2xl border border-red-200 bg-red-50 px-4 py-3">
+          <p className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.14em] text-red-800">
+            <AlertTriangle className="h-4 w-4" /> Fees due · {rupee(dueFees.reduce((t, m) => t + owedFor(events, m.id), 0))} to collect
+          </p>
+          <ul className="mt-2 flex flex-wrap gap-2">
+            {dueFees.map((m) => (
+              <li key={m.id} className="flex items-center gap-2 rounded-xl bg-white px-3 py-1.5 text-[12px] shadow-sm">
+                <button className="cursor-pointer text-left" onClick={() => setOpenId(m.id)}>
+                  <b className="text-black">{m.name}</b> <span className="font-mono text-slate-500">{m.memberNo}</span> · {rupee(owedFor(events, m.id))} · <span className="font-bold text-red-700">{dueLabel(m.feeDueDate, today)}</span>
+                </button>
+                <Btn title="WhatsApp reminder" onClick={() => feeReminder(m, owedFor(events, m.id), shop)} className="h-7 w-7 !px-0"><MessageCircle className="h-3.5 w-3.5 text-emerald-600" /></Btn>
+                <Btn kind="red" onClick={() => setCollecting(m)} className="h-7 px-2.5 text-[11px]">Collect</Btn>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {expiring.length > 0 && (
         <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3">
@@ -278,48 +387,26 @@ export default function MembershipPanel({
         </div>
       )}
 
-      {(waiting.length > 0 || admin) && (
-        <div className={cx(card, "mb-4 overflow-hidden")}>
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black/10 bg-[#F6F3E9] px-5 py-3">
-            <p className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.14em] text-slate-700"><MessageCircle className="h-4 w-4 text-emerald-600" /> WhatsApp messages{waiting.length ? ` · ${waiting.length} waiting` : ""}</p>
-            <div className="flex gap-2">
-              <Btn onClick={() => setShowSent((v) => !v)} className="h-8 px-3 text-[11px]">{showSent ? "Hide sent" : "Show sent"}</Btn>
-              {admin && <Btn onClick={() => setOfferOpen(true)} className="h-8 px-3 text-[11px]"><Plus className="h-3.5 w-3.5" /> New offer</Btn>}
-            </div>
-          </div>
-          {(showSent ? messages : waiting).length === 0 ? (
-            <p className="px-5 py-4 text-[12.5px] text-slate-500">Nothing waiting. Membership messages (welcome, renewal, upgrade, expiry reminders and offers) appear here, ready to send with one tap.</p>
-          ) : (
-            <ul className="max-h-72 divide-y divide-black/5 overflow-y-auto">
-              {(showSent ? messages : waiting).slice(0, 60).map((m) => (
-                <li key={m.id} className="flex items-center justify-between gap-3 px-5 py-2.5">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[13px] font-bold text-black">
-                      {m.name || "Customer"} <span className="font-mono text-[11px] font-medium text-slate-500">{m.phone}</span>
-                      <span className="ml-2 rounded bg-slate-100 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-slate-600">{KIND_LABEL[m.kind]}</span>
-                      {m.status === "failed" && <span className="ml-1 rounded bg-red-50 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-red-700">Failed</span>}
-                      {m.status === "sent" && <span className="ml-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-wider text-emerald-700">Sent</span>}
-                    </p>
-                    <p className="truncate text-[11.5px] text-slate-500">{m.text.replace(/\n+/g, " ")}</p>
-                  </div>
-                  <Btn kind={m.status === "sent" ? "light" : "green"} onClick={() => send(m)} className="h-8 shrink-0 px-3 text-[11px]">{m.status === "failed" ? "Retry" : m.status === "sent" ? "Send again" : "Send"}</Btn>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      )}
-
-      <div className="mb-4 flex">
-        <SearchInput value={q} onChange={setQ} placeholder="Search by name, phone number or Membership ID" />
-      </div>
+      <FilterCard cols={5} footer={filtering ? (
+        <>
+          <span className="text-[11.5px] font-semibold text-slate-600">{shown.length} of {members.length} member{members.length === 1 ? "" : "s"} shown</span>
+          <button onClick={clearFilters} className="cursor-pointer text-[11px] font-extrabold uppercase tracking-wide text-[#C1272D] hover:underline">Clear filters</button>
+        </>
+      ) : undefined}>
+        <FilterText label="Member ID" value={fId} onChange={setFId} placeholder="e.g. DH-..." icon />
+        <FilterText label="Customer name" value={fName} onChange={setFName} placeholder="Search name..." />
+        <FilterText label="Customer phone" value={fPhone} onChange={setFPhone} placeholder="Search phone..." />
+        <FilterSelect label="Plan" value={fPlan} onChange={setFPlan} options={[{ v: "all", t: "All plans" }, ...plans.map((p) => ({ v: p.id, t: p.name + (p.active ? "" : " (off)") }))]} />
+        <FilterSelect label="Status" value={fState} onChange={setFState}
+          options={[{ v: "all", t: "All statuses" }, { v: "active", t: "Active" }, { v: "expired", t: "Expired" }, { v: "inactive", t: "Inactive" }, { v: "pending", t: "Fee pending" }, { v: "overdue", t: "Fee overdue" }]} />
+      </FilterCard>
 
       {error && <div className="mb-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold text-red-700">{error}</div>}
 
       <div className={cx(card, "overflow-hidden")}>
         {shown.length === 0 ? (
           loaded ? (
-            members.length === 0 ? <Empty title="No members yet">Press “Register member” to add the first one.</Empty> : <Empty title="No member matches your search" />
+            members.length === 0 ? <Empty title="No members yet">Press “Register member” to add the first one.</Empty> : <Empty title="No member matches these filters" />
           ) : (
             <div className="min-h-[160px]" />
           )
@@ -339,7 +426,7 @@ export default function MembershipPanel({
                       <span className="justify-self-end lg:order-last lg:justify-self-start"><StatePill s={st} /></span>
                       <span className="font-mono text-[12px] text-slate-500 lg:text-[13px] lg:text-slate-700">{m.phone}</span>
                       <span className="justify-self-end font-mono text-[13px] font-bold text-[#C1272D] lg:justify-self-start">{m.memberNo}</span>
-                      <span className="text-[12.5px] font-semibold text-slate-700">{m.planName || "—"}{m.paymentStatus === "pending" && <span className="ml-2 align-middle"><PendingPill /></span>}</span>
+                      <span className="text-[12.5px] font-semibold text-slate-700">{m.planName || "—"}{m.paymentStatus === "pending" && <span className="ml-2 align-middle"><PendingPill due={m.feeDueDate} /></span>}</span>
                       <span className="hidden text-[13px] text-slate-600 lg:inline">{fmtYmd(m.joinedAt.slice(0, 10))}</span>
                       <span className={cx("justify-self-end text-[12.5px] lg:justify-self-start lg:text-[13px]", st === "expired" ? "font-bold text-amber-700" : "text-slate-600")}>{m.expiresAt ? `Until ${fmtYmd(m.expiresAt)}` : "No expiry"}</span>
                       <span className="hidden text-[13px] font-semibold text-slate-700 lg:inline">{rupee(total)}</span>
@@ -351,10 +438,12 @@ export default function MembershipPanel({
           </>
         )}
       </div>
+      </>)}
 
       {registering && (
         <RegisterModal
           rows={members}
+          dueDays={settings.feeDueDays}
           plans={activePlans}
           defaults={registering}
           onClose={() => setRegistering(null)}
@@ -398,7 +487,11 @@ export default function MembershipPanel({
               k="Membership fee"
               v={
                 open.paymentStatus === "pending" ? (
-                  <span className="flex flex-wrap items-center gap-2"><PendingPill /><Btn onClick={() => markPaid(open)} className="h-7 px-2.5 text-[11px]">Mark as paid</Btn></span>
+                  <span className="flex flex-wrap items-center gap-2">
+                    <PendingPill due={open.feeDueDate} />
+                    {!!owedFor(events, open.id) && <span className="text-[12px] font-bold">{rupee(owedFor(events, open.id))}</span>}
+                    <Btn kind="red" onClick={() => setCollecting(open)} className="h-7 px-2.5 text-[11px]"><IndianRupee className="h-3.5 w-3.5" /> Collect fee</Btn>
+                  </span>
                 ) : (
                   <span className="font-bold text-emerald-700">Paid</span>
                 )
@@ -412,7 +505,7 @@ export default function MembershipPanel({
             {events.filter((e) => e.memberId === open.id).map((e) => (
               <li key={e.id} className="flex justify-between gap-3 py-1.5">
                 <span className="text-slate-700">{e.kind === "join" ? "Joined" : e.kind === "renewal" ? "Renewed" : `Upgraded from ${e.fromPlan || "—"} to`} · {e.planName}</span>
-                <span className="shrink-0 text-slate-500">{fmtYmd(e.at.slice(0, 10))} · {e.amount ? `${rupee(e.amount)}${e.status === "pending" ? " (pending)" : ""}` : "Free"}</span>
+                <span className="shrink-0 text-slate-500">{fmtYmd(e.at.slice(0, 10))} · {e.amount ? `${rupee(e.amount)}${e.status === "pending" ? " (pending)" : e.method ? ` · ${PAY_METHOD_LABEL[e.method]}` : ""}` : "Free"}</span>
               </li>
             ))}
             {events.every((e) => e.memberId !== open.id) && <li className="py-1.5 text-slate-500">No history yet.</li>}
@@ -431,9 +524,15 @@ export default function MembershipPanel({
         </Modal>
       )}
 
+      {collecting && (
+        <CollectFeeModal m={collecting} amount={owedFor(events, collecting.id)} upi={upi} shop={shop} onClose={() => setCollecting(null)}
+          onDone={(r) => { take(r); setCollecting(null); }} />
+      )}
+
       {upgrading && (
         <UpgradeModal
           m={upgrading}
+          dueDays={settings.feeDueDays}
           plans={activePlans}
           onClose={() => setUpgrading(null)}
           onDone={(r) => {
@@ -447,6 +546,7 @@ export default function MembershipPanel({
       {renewing && (
         <RenewModal
           m={renewing}
+          dueDays={settings.feeDueDays}
           plans={activePlans}
           onClose={() => setRenewing(null)}
           onDone={(r) => {
@@ -471,14 +571,15 @@ const planLine = (p: Plan) => `${p.name} · ${p.fee ? rupee(p.fee) : "Free"} · 
 
 /* ------------------------------------------------------------------ register (also used from Billing) */
 export function RegisterModal({
-  rows, plans, onClose, onDone, defaults,
+  rows, plans, onClose, onDone, defaults, dueDays = 7,
 }: {
-  rows: Member[]; plans: Plan[]; onClose: () => void; onDone: (r: Result) => void; defaults?: { phone?: string; name?: string; planId?: string; source?: Source };
+  rows: Member[]; plans: Plan[]; onClose: () => void; onDone: (r: Result) => void; defaults?: { phone?: string; name?: string; planId?: string; source?: Source }; dueDays?: number;
 }) {
   const [phone, setPhone] = useState(defaults?.phone ?? "");
   const [name, setName] = useState(defaults?.name ?? "");
   const [planId, setPlanId] = useState(plans.some((p) => p.id === defaults?.planId) ? (defaults?.planId as string) : plans[0]?.id ?? "");
   const [payment, setPayment] = useState<PaymentStatus>("paid");
+  const [due, setDue] = useState(() => plusDays(dueDays));
   const [birthday, setBirthday] = useState("");
   const [sugg, setSugg] = useState<{ phone: string; name: string }[]>([]);
   const [showSugg, setShowSugg] = useState(false);
@@ -511,7 +612,7 @@ export function RegisterModal({
     setErr(null);
     setBusy(true);
     try {
-      onDone(await unwrap(registerMemberAction({ name, phone, planId, payment, birthday: birthday || null, source: defaults?.source ?? "manual" })));
+      onDone(await unwrap(registerMemberAction({ name, phone, planId, payment, birthday: birthday || null, source: defaults?.source ?? "manual", dueDate: payment === "pending" ? due : null })));
     } catch (x) {
       setErr(x instanceof Error ? x.message : "Could not register the member.");
       setBusy(false);
@@ -585,22 +686,14 @@ export function RegisterModal({
             </select>
             {plan?.description && <p className="mt-1.5 text-[12px] text-slate-500">{plan.description}</p>}
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className={labelCls}>Fee</label>
-              <select className={field} value={payment} onChange={(e) => setPayment(e.target.value as PaymentStatus)}>
-                <option value="paid">Paid{plan?.fee ? ` · ${rupee(plan.fee)}` : ""}</option>
-                <option value="pending">Pending</option>
-              </select>
-            </div>
-            <div>
-              <label className={labelCls}>Birthday (optional)</label>
-              <input className={field} type="date" value={birthday} max={todayIST()} onChange={(e) => setBirthday(e.target.value)} />
-            </div>
+          <FeeFields payment={payment} setPayment={setPayment} due={due} setDue={setDue} fee={plan?.fee} />
+          <div>
+            <label className={labelCls}>Birthday (optional)</label>
+            <input className={field} type="date" value={birthday} max={todayIST()} onChange={(e) => setBirthday(e.target.value)} />
           </div>
           {plan && (
             <p className="rounded-xl bg-[#F6F3E9] px-4 py-3 text-[12.5px] text-slate-700">
-              Joins today · valid until <b>{fmtYmd(addMonths(todayIST(), plan.months))}</b> · <b>{plan.discountPct}%</b> member discount. A Membership ID is created automatically.
+              Joins today · valid until <b>{fmtYmd(addMonths(todayIST(), plan.months))}</b> · <b>{plan.discountPct}%</b> member discount. A Membership ID is created automatically.{payment === "pending" && due ? <> Fee to be paid by <b>{fmtYmd(due)}</b>; you&apos;ll get an alert on that day.</> : null}
             </p>
           )}
           {existing && <p className="rounded-xl bg-amber-50 px-4 py-3 text-[12.5px] font-semibold text-amber-900">This number is already a member: {existing.memberNo} · {existing.name}.</p>}
@@ -616,9 +709,10 @@ export function RegisterModal({
 }
 
 /* ------------------------------------------------------------------ renew / upgrade */
-function RenewModal({ m, plans, onClose, onDone }: { m: Member; plans: Plan[]; onClose: () => void; onDone: (r: Result) => void }) {
+function RenewModal({ m, plans, onClose, onDone, dueDays }: { m: Member; plans: Plan[]; onClose: () => void; onDone: (r: Result) => void; dueDays: number }) {
   const [planId, setPlanId] = useState(plans.some((p) => p.id === m.planId) ? (m.planId as string) : plans[0]?.id ?? "");
   const [payment, setPayment] = useState<PaymentStatus>("paid");
+  const [due, setDue] = useState(() => plusDays(dueDays));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const plan = plans.find((p) => p.id === planId);
@@ -630,7 +724,7 @@ function RenewModal({ m, plans, onClose, onDone }: { m: Member; plans: Plan[]; o
     setBusy(true);
     setErr(null);
     try {
-      onDone(await unwrap(renewMemberAction(m.id, planId, payment)));
+      onDone(await unwrap(renewMemberAction(m.id, planId, payment, payment === "pending" ? due : null)));
     } catch (x) {
       setErr(x instanceof Error ? x.message : "Could not renew.");
       setBusy(false);
@@ -650,13 +744,7 @@ function RenewModal({ m, plans, onClose, onDone }: { m: Member; plans: Plan[]; o
               {plans.map((p) => <option key={p.id} value={p.id}>{planLine(p)}</option>)}
             </select>
           </div>
-          <div>
-            <label className={labelCls}>Fee</label>
-            <select className={field} value={payment} onChange={(e) => setPayment(e.target.value as PaymentStatus)}>
-              <option value="paid">Paid{plan?.fee ? ` · ${rupee(plan.fee)}` : ""}</option>
-              <option value="pending">Pending</option>
-            </select>
-          </div>
+          <FeeFields payment={payment} setPayment={setPayment} due={due} setDue={setDue} fee={plan?.fee} />
           {plan && <p className="rounded-xl bg-[#F6F3E9] px-4 py-3 text-[12.5px] text-slate-700">New expiry: <b>{fmtYmd(addMonths(base, plan.months))}</b>{base !== today ? " (added to the current expiry)" : ""}</p>}
           {err && <p className="rounded-xl bg-red-50 px-4 py-3 text-[12.5px] font-bold text-red-700">{err}</p>}
           <div className="flex justify-end gap-2">
@@ -669,12 +757,13 @@ function RenewModal({ m, plans, onClose, onDone }: { m: Member; plans: Plan[]; o
   );
 }
 
-function UpgradeModal({ m, plans, onClose, onDone }: { m: Member; plans: Plan[]; onClose: () => void; onDone: (r: Result) => void }) {
+function UpgradeModal({ m, plans, onClose, onDone, dueDays }: { m: Member; plans: Plan[]; onClose: () => void; onDone: (r: Result) => void; dueDays: number }) {
   const cur = plans.find((p) => p.id === m.planId);
   const options = plans.filter((p) => p.id !== m.planId).sort((a, b) => rank(b) - rank(a));
   const better = options.filter((p) => !cur || rank(p) > rank(cur));
   const [planId, setPlanId] = useState((better[0] ?? options[0])?.id ?? "");
   const [payment, setPayment] = useState<PaymentStatus>("paid");
+  const [due, setDue] = useState(() => plusDays(dueDays));
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const plan = plans.find((p) => p.id === planId);
@@ -684,7 +773,7 @@ function UpgradeModal({ m, plans, onClose, onDone }: { m: Member; plans: Plan[];
     setBusy(true);
     setErr(null);
     try {
-      onDone(await unwrap(upgradeMemberAction(m.id, planId, payment)));
+      onDone(await unwrap(upgradeMemberAction(m.id, planId, payment, "manual", payment === "pending" ? due : null)));
     } catch (x) {
       setErr(x instanceof Error ? x.message : "Could not upgrade.");
       setBusy(false);
@@ -704,13 +793,7 @@ function UpgradeModal({ m, plans, onClose, onDone }: { m: Member; plans: Plan[];
               {options.map((p) => <option key={p.id} value={p.id}>{planLine(p)}{cur && rank(p) > rank(cur) ? " ↑" : ""}</option>)}
             </select>
           </div>
-          <div>
-            <label className={labelCls}>Fee</label>
-            <select className={field} value={payment} onChange={(e) => setPayment(e.target.value as PaymentStatus)}>
-              <option value="paid">Paid{plan?.fee ? ` · ${rupee(plan.fee)}` : ""}</option>
-              <option value="pending">Pending</option>
-            </select>
-          </div>
+          <FeeFields payment={payment} setPayment={setPayment} due={due} setDue={setDue} fee={plan?.fee} />
           {plan && <p className="rounded-xl bg-[#F6F3E9] px-4 py-3 text-[12.5px] text-slate-700">The new plan starts today and is valid until <b>{fmtYmd(addMonths(todayIST(), plan.months))}</b>, with <b>{plan.discountPct}%</b> member discount.</p>}
           {err && <p className="rounded-xl bg-red-50 px-4 py-3 text-[12.5px] font-bold text-red-700">{err}</p>}
           <div className="flex justify-end gap-2">
@@ -956,6 +1039,24 @@ function SettingsModal({ settings, onClose, onSaved }: { settings: MemberSetting
             ))}
           </div>
           <p className="mt-1.5 text-[11.5px] text-slate-500">Messages are prepared automatically when the event happens and wait in the WhatsApp list for one tap to send. Switched-off kinds are not prepared.</p>
+        </div>
+        <div>
+          <p className={labelCls}>Pending fees</p>
+          <div className="space-y-2">
+            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-black/10 bg-white px-4 py-3 text-[13px] font-semibold text-slate-800">
+              <span>Alert when a pending fee is due<span className="mt-0.5 block text-[11.5px] font-normal text-slate-500">A pop-up lists members whose fee has reached its pay-by date, with Collect and WhatsApp reminder buttons. It shows once a day, and again when another fee falls due.</span></span>
+              <input type="checkbox" className="mt-1 h-4 w-4 accent-[#C1272D]" checked={s.feeAlerts} onChange={(e) => setS({ ...s, feeAlerts: e.target.checked })} />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-black/10 bg-white px-4 py-2.5 text-[13px] font-semibold text-slate-800">
+              Prepare a WhatsApp fee reminder on the due date
+              <input type="checkbox" className="h-4 w-4 accent-[#C1272D]" checked={s.msgFee} onChange={(e) => setS({ ...s, msgFee: e.target.checked })} />
+            </label>
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-black/10 bg-white px-4 py-2.5 text-[13px] font-semibold text-slate-800">
+              Default time to pay (days)
+              <input type="number" min={0} max={365} className="w-20 rounded-lg border border-black/10 bg-[#F6F3E9] px-2 py-1 text-right text-[13px] font-bold outline-none focus:ring-2 ring-[#C1272D]/20" value={s.feeDueDays}
+                onChange={(e) => setS({ ...s, feeDueDays: Math.max(0, Math.min(365, Math.round(Number(e.target.value) || 0))) })} />
+            </label>
+          </div>
         </div>
         <div>
           <p className={labelCls}>Remind before expiry</p>

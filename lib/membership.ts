@@ -2,12 +2,12 @@ import "server-only";
 import { supabaseAdmin as sb } from "@/lib/supabase";
 import { getShopSettings } from "@/lib/shopSettings";
 import {
-  DEFAULT_SETTINGS, addMonths, daysBetween, stateOf, todayIST,
-  type Eligibility, type Member, type MemberEvent, type MemberMessage, type MemberSettings, type MessageKind, type Overview, type PaymentStatus, type Plan, type Source,
+  DEFAULT_SETTINGS, addMonths, daysBetween, feesDue, stateOf, todayIST,
+  type Eligibility, type PayMethod, type Member, type MemberEvent, type MemberMessage, type MemberSettings, type MessageKind, type Overview, type PaymentStatus, type Plan, type Source,
 } from "@/lib/membershipTypes";
-import { fillOffer, msgActivation, msgEligibility, msgExpiry, msgRenewal, msgUpgrade } from "@/lib/membershipMessages";
+import { fillOffer, msgActivation, msgEligibility, msgExpiry, msgFee, msgRenewal, msgUpgrade } from "@/lib/membershipMessages";
 
-const NEEDS_MIGRATION = "Membership isn't fully set up yet. Run migrations 0012, 0013 and 0014 (supabase/all_migrations.sql) in Supabase first.";
+const NEEDS_MIGRATION = "Membership isn't fully set up yet. Run the latest migrations (npm run migrate, or supabase/all_migrations.sql in Supabase) first.";
 const missing = (m: string) => /membership|relation .* does not exist|column .* does not exist/i.test(m);
 const num = (v: unknown) => Number(v ?? 0);
 const last10 = (v: unknown) => String(v ?? "").replace(/\D/g, "").slice(-10);
@@ -53,6 +53,7 @@ function memberOf(r: any, plans: Map<string, Plan>): Member {
     joinedAt: new Date(r.joined_at).toISOString(),
     expiresAt: r.expires_at ?? null,
     paymentStatus: r.payment_status === "pending" ? "pending" : "paid",
+    feeDueDate: r.payment_status === "pending" ? (r.fee_due_date ?? null) : null,
     birthday: r.birthday ?? null,
     off: r.status === "inactive",
     source: (["manual", "single_bill", "cumulative"] as const).includes(r.source) ? r.source : "manual",
@@ -63,6 +64,7 @@ const eventOf = (r: any): MemberEvent => ({
   id: r.id, memberId: r.member_id, kind: r.kind, planName: r.plan_name ?? "", fromPlan: r.from_plan ?? "", amount: num(r.amount),
   status: r.status === "pending" ? "pending" : "paid", source: (["manual", "single_bill", "cumulative"] as const).includes(r.source) ? r.source : "manual",
   at: new Date(r.created_at).toISOString(),
+  method: r.method === "cash" || r.method === "upi" || r.method === "card" ? r.method : null,
 });
 
 const messageOf = (r: any): MemberMessage => ({
@@ -77,6 +79,9 @@ const settingsOf = (r: any): MemberSettings =>
         msgActivation: r.msg_activation !== false, msgUpgrade: r.msg_upgrade !== false, msgRenewal: r.msg_renewal !== false,
         msgExpiry: r.msg_expiry !== false, msgEligibility: r.msg_eligibility !== false, msgOffers: r.msg_offers !== false, countCurrentBill: r.count_current_bill !== false,
         reminderDays: String(r.reminder_days ?? "7,3,0").split(",").map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n >= 0 && n <= 60),
+        feeAlerts: r.fee_alerts !== false,
+        feeDueDays: Number.isInteger(r.fee_due_days) ? r.fee_due_days : DEFAULT_SETTINGS.feeDueDays,
+        msgFee: r.msg_fee !== false,
       }
     : DEFAULT_SETTINGS;
 
@@ -86,6 +91,11 @@ export async function getSettings(): Promise<MemberSettings> {
   return settingsOf(data);
 }
 
+const dueDays = (n: unknown) => {
+  const v = Math.round(Number(n));
+  return Number.isFinite(v) && v >= 0 && v <= 365 ? v : DEFAULT_SETTINGS.feeDueDays;
+};
+
 export async function saveSettings(s: MemberSettings): Promise<MemberSettings> {
   const days = [...new Set((s.reminderDays ?? []).map(Number).filter((n) => Number.isInteger(n) && n >= 0 && n <= 60))].sort((a, b) => b - a);
   const { data, error } = await sb
@@ -93,7 +103,8 @@ export async function saveSettings(s: MemberSettings): Promise<MemberSettings> {
     .upsert({
       id: "default", eligibility_basis: s.basis === "subtotal" ? "subtotal" : "net",
       msg_activation: !!s.msgActivation, msg_upgrade: !!s.msgUpgrade, msg_renewal: !!s.msgRenewal, msg_expiry: !!s.msgExpiry,
-      msg_eligibility: !!s.msgEligibility, msg_offers: !!s.msgOffers, count_current_bill: s.countCurrentBill !== false, reminder_days: days.join(","), updated_at: new Date().toISOString(),
+      msg_eligibility: !!s.msgEligibility, msg_offers: !!s.msgOffers, count_current_bill: s.countCurrentBill !== false, reminder_days: days.join(","),
+      fee_alerts: s.feeAlerts !== false, fee_due_days: dueDays(s.feeDueDays), msg_fee: s.msgFee !== false, updated_at: new Date().toISOString(),
     })
     .select("*")
     .single();
@@ -103,7 +114,7 @@ export async function saveSettings(s: MemberSettings): Promise<MemberSettings> {
 
 /* ---------------------------------------------------------------- messages (the shop sends them with one tap) */
 async function queue(settings: MemberSettings, m: { kind: MessageKind; memberId: string | null; phone: string; name: string; text: string; key?: string }): Promise<MemberMessage | null> {
-  const on = { activation: settings.msgActivation, upgrade: settings.msgUpgrade, renewal: settings.msgRenewal, expiry: settings.msgExpiry, eligibility: settings.msgEligibility, offer: settings.msgOffers }[m.kind];
+  const on = { activation: settings.msgActivation, upgrade: settings.msgUpgrade, renewal: settings.msgRenewal, expiry: settings.msgExpiry, eligibility: settings.msgEligibility, offer: settings.msgOffers, fee: settings.msgFee }[m.kind];
   if (!on) return null;
   const { data, error } = await sb
     .from("membership_messages")
@@ -123,6 +134,22 @@ export async function markMessage(id: string, status: "sent" | "failed" | "pendi
   return messageOf(data);
 }
 
+/** Marks several messages at once (e.g. sent from a phone, so the list is tidy). */
+export async function markMessages(ids: string[], status: "sent" | "failed" | "pending"): Promise<MemberMessage[]> {
+  if (!ids.length) return [];
+  const { data, error } = await sb.from("membership_messages").update({ status, sent_at: status === "sent" ? new Date().toISOString() : null }).in("id", ids).select("*");
+  if (error) throw new Error(error.message);
+  return (data ?? []).map(messageOf);
+}
+
+/** Removes messages from the list for good (they are not sent). */
+export async function deleteMessages(ids: string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  const { error } = await sb.from("membership_messages").delete().in("id", ids);
+  if (error) throw new Error(error.message);
+  return ids;
+}
+
 /* ---------------------------------------------------------------- overview */
 /** Plans, members, fee history, settings and waiting messages, in one go; also prepares any due expiry reminders. */
 export async function overview(): Promise<Overview> {
@@ -131,7 +158,7 @@ export async function overview(): Promise<Overview> {
     sb.from("memberships").select("*").order("created_at", { ascending: false }).limit(5000),
     sb.from("membership_payments").select("*").order("created_at", { ascending: false }).limit(5000),
     sb.from("membership_settings").select("*").eq("id", "default").maybeSingle(),
-    sb.from("membership_messages").select("*").order("created_at", { ascending: false }).limit(300),
+    sb.from("membership_messages").select("*").order("created_at", { ascending: false }).limit(1000),
   ]);
   for (const r of [pl, mb]) if (r.error && !missing(r.error.message)) throw new Error(r.error.message);
   const plans = (pl.data ?? []).map(planOf);
@@ -159,6 +186,20 @@ export async function overview(): Promise<Overview> {
     }
   }
 
+  // Fee reminders for pending fees that have reached their due date (once per member and due date).
+  const due = feesDue(members);
+  if (settings.msgFee && due.length && !ms.error) {
+    const shop = (await getShopSettings()).shopName;
+    const owed = new Map<string, number>();
+    for (const e of events) if (e.status === "pending" && !owed.has(e.memberId)) owed.set(e.memberId, e.amount); // newest first
+    const rows = due.map((m) => ({
+      kind: "fee", member_id: m.id, phone: m.phone, name: m.name, reminder_key: `fee:${m.id}:${m.feeDueDate}`,
+      text: msgFee({ shop, name: m.name, plan: m.planName || "Membership", memberNo: m.memberNo, amount: owed.get(m.id) ?? 0, dueDate: m.feeDueDate }),
+    }));
+    const { data } = await sb.from("membership_messages").upsert(rows, { onConflict: "reminder_key", ignoreDuplicates: true }).select("*");
+    for (const r of data ?? []) messages.unshift(messageOf(r));
+  }
+
   return { plans, members, revenue: events.filter((e) => e.status === "paid").reduce((a, e) => a + e.amount, 0), settings, events, messages };
 }
 
@@ -181,6 +222,19 @@ async function oneMember(id: string): Promise<Member> {
 }
 
 const cleanPayment = (p: unknown): PaymentStatus => (p === "pending" ? "pending" : "paid");
+const YMD = /^\d{4}-\d{2}-\d{2}$/;
+/** The columns that record a fee's due date: only written for a pending fee, so paid ones work even before migration 0016. */
+async function dueCols(pay: PaymentStatus, dueDate?: string | null): Promise<{ fee_due_date?: string | null }> {
+  if (pay !== "pending") return {};
+  if (dueDate && YMD.test(dueDate)) return { fee_due_date: dueDate };
+  const s = await getSettings();
+  return { fee_due_date: addDays(todayIST(), s.feeDueDays) };
+}
+const addDays = (ymd: string, n: number) => {
+  const d = new Date(`${ymd}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
 const cleanSource = (s: unknown): Source => (s === "single_bill" || s === "cumulative" ? s : "manual");
 
 async function logPayment(memberId: string, plan: Plan, status: PaymentStatus, kind: "join" | "renewal" | "upgrade", source: Source, fromPlan = ""): Promise<MemberEvent | undefined> {
@@ -196,7 +250,7 @@ async function logPayment(memberId: string, plan: Plan, status: PaymentStatus, k
   return eventOf(data);
 }
 
-export type RegisterInput = { name: string; phone: string; planId: string; payment: PaymentStatus; birthday?: string | null; source?: Source };
+export type RegisterInput = { name: string; phone: string; planId: string; payment: PaymentStatus; birthday?: string | null; source?: Source; dueDate?: string | null };
 export type MemberResult = { member: Member; revenueDelta: number; event?: MemberEvent; message?: MemberMessage | null };
 
 /** Registers a customer as a member: automatic Membership ID, joining date today, expiry from the plan. */
@@ -213,7 +267,7 @@ export async function registerMember(i: RegisterInput): Promise<MemberResult> {
 
   const { data, error } = await sb
     .from("memberships")
-    .insert({ name, phone, plan_id: plan.id, plan_name: plan.name, expires_at: addMonths(todayIST(), plan.months), payment_status: payment, birthday, source })
+    .insert({ name, phone, plan_id: plan.id, plan_name: plan.name, expires_at: addMonths(todayIST(), plan.months), payment_status: payment, birthday, source, ...(await dueCols(payment, i.dueDate)) })
     .select("*")
     .single();
   if (error) {
@@ -235,7 +289,7 @@ export async function registerMember(i: RegisterInput): Promise<MemberResult> {
 }
 
 /** Renews a membership (same plan or another). If it has not expired yet, the new period starts at its expiry. */
-export async function renewMember(id: string, planId: string, payment: PaymentStatus, source: Source = "manual"): Promise<MemberResult> {
+export async function renewMember(id: string, planId: string, payment: PaymentStatus, source: Source = "manual", dueDate?: string | null): Promise<MemberResult> {
   const plan = await planById(planId);
   if (!plan.active) throw new Error("That plan is switched off. Choose another plan.");
   const { data: cur, error: e1 } = await sb.from("memberships").select("expires_at").eq("id", id).single();
@@ -245,7 +299,7 @@ export async function renewMember(id: string, planId: string, payment: PaymentSt
   const pay = cleanPayment(payment);
   const { data, error } = await sb
     .from("memberships")
-    .update({ plan_id: plan.id, plan_name: plan.name, expires_at: addMonths(base, plan.months), payment_status: pay, status: "active" })
+    .update({ plan_id: plan.id, plan_name: plan.name, expires_at: addMonths(base, plan.months), payment_status: pay, status: "active", ...(await dueCols(pay, dueDate)) })
     .eq("id", id)
     .select("*")
     .single();
@@ -261,7 +315,7 @@ export async function renewMember(id: string, planId: string, payment: PaymentSt
 }
 
 /** Moves an active member to a different (better) plan. The new plan starts today. */
-export async function upgradeMember(id: string, planId: string, payment: PaymentStatus, source: Source = "manual"): Promise<MemberResult> {
+export async function upgradeMember(id: string, planId: string, payment: PaymentStatus, source: Source = "manual", dueDate?: string | null): Promise<MemberResult> {
   const plan = await planById(planId);
   if (!plan.active) throw new Error("That plan is switched off. Choose another plan.");
   const before = await oneMember(id);
@@ -269,7 +323,7 @@ export async function upgradeMember(id: string, planId: string, payment: Payment
   const pay = cleanPayment(payment);
   const { data, error } = await sb
     .from("memberships")
-    .update({ plan_id: plan.id, plan_name: plan.name, expires_at: addMonths(todayIST(), plan.months), payment_status: pay, status: "active" })
+    .update({ plan_id: plan.id, plan_name: plan.name, expires_at: addMonths(todayIST(), plan.months), payment_status: pay, status: "active", ...(await dueCols(pay, dueDate)) })
     .eq("id", id)
     .select("*")
     .single();
@@ -306,17 +360,32 @@ export async function setMemberStatus(id: string, active: boolean): Promise<Memb
   return { member: await oneMember(id), revenueDelta: 0 };
 }
 
-/** A pending membership fee has been received. */
-export async function markPaid(id: string): Promise<MemberResult> {
+/** A pending membership fee has been received (how it was paid is kept with the fee record). */
+export async function markPaid(id: string, method: PayMethod = "cash", note = ""): Promise<MemberResult & { event?: MemberEvent }> {
+  const how: PayMethod = method === "upi" || method === "card" ? method : "cash";
   const { data: pend } = await sb.from("membership_payments").select("id, amount").eq("member_id", id).eq("status", "pending").order("created_at", { ascending: false }).limit(1).maybeSingle();
   let delta = 0;
+  let event: MemberEvent | undefined;
   if (pend) {
-    await sb.from("membership_payments").update({ status: "paid", paid_at: new Date().toISOString() }).eq("id", pend.id);
+    const paid = { status: "paid", paid_at: new Date().toISOString() };
+    let r = await sb.from("membership_payments").update({ ...paid, method: how, note: String(note ?? "").trim().slice(0, 120) || null }).eq("id", pend.id).select("*").single();
+    if (r.error && missing(r.error.message)) r = await sb.from("membership_payments").update(paid).eq("id", pend.id).select("*").single(); // before migration 0016
+    if (r.error) throw new Error(r.error.message);
+    event = eventOf(r.data);
     delta = num(pend.amount);
   }
-  const { error } = await sb.from("memberships").update({ payment_status: "paid" }).eq("id", id);
-  if (error) throw new Error(error.message);
-  return { member: await oneMember(id), revenueDelta: delta };
+  let u = await sb.from("memberships").update({ payment_status: "paid", fee_due_date: null }).eq("id", id);
+  if (u.error && missing(u.error.message)) u = await sb.from("memberships").update({ payment_status: "paid" }).eq("id", id);
+  if (u.error) throw new Error(u.error.message);
+  return { member: await oneMember(id), revenueDelta: delta, event };
+}
+
+/** Moves the date a pending fee should be paid by. */
+export async function setFeeDue(id: string, dueDate: string): Promise<MemberResult> {
+  if (!YMD.test(dueDate)) throw new Error("Pick the date the fee should be paid by.");
+  const { error } = await sb.from("memberships").update({ fee_due_date: dueDate }).eq("id", id).eq("payment_status", "pending");
+  if (error) throw new Error(missing(error.message) ? NEEDS_MIGRATION : error.message);
+  return { member: await oneMember(id), revenueDelta: 0 };
 }
 
 /* ---------------------------------------------------------------- eligibility + offer messages */

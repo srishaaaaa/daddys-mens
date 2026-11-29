@@ -6,7 +6,7 @@ export const waLink = (phone: string, text: string) =>
   `https://api.whatsapp.com/send/?phone=91${phone.replace(/\D/g, "").slice(-10)}&text=${encodeURIComponent(text)}`;
 
 export const KIND_LABEL: Record<MessageKind, string> = {
-  activation: "Welcome", upgrade: "Upgrade", renewal: "Renewal", expiry: "Expiry reminder", eligibility: "Eligible", offer: "Offer",
+  activation: "Welcome", upgrade: "Upgrade", renewal: "Renewal", expiry: "Expiry reminder", eligibility: "Eligible", offer: "Offer", fee: "Fee reminder",
 };
 
 type Base = { shop: string; name: string };
@@ -30,3 +30,14 @@ export const msgEligibility = (b: Base & { plan: string; discountPct: number; of
 /** A promotion typed by the admin. {name}, {plan} and {shop} are filled in for each member. */
 export const fillOffer = (text: string, v: { name: string; plan: string; shop: string }) =>
   text.replace(/\{name\}/gi, v.name || "there").replace(/\{plan\}/gi, v.plan || "member").replace(/\{shop\}/gi, v.shop);
+
+export const msgFee = (b: Base & { plan: string; memberNo: string; amount: number; dueDate: string }) =>
+  `${hi(b)} 🙏 A gentle reminder from ${b.shop}.
+
+Your ${b.plan} membership fee of ₹${b.amount.toLocaleString("en-IN")} was due on ${fmtYmd(b.dueDate)}.
+
+Membership ID: ${b.memberNo}
+
+Please pay at the counter or by UPI on your next visit to keep enjoying your member benefits.
+
+Thank you ❤️`;

@@ -51,7 +51,9 @@ import CouponsPanel from "./CouponsPanel";
 import LoyaltyPanel, { prefetchLoyalty } from "./LoyaltyPanel";
 import MembershipPanel, { applyResult, type BillRow } from "./MembershipPanel";
 import MembershipBillingBox, { type PendingEnroll } from "./MembershipBillingBox";
-import MembershipAnalytics, { type SalesBill } from "./MembershipAnalytics";
+import MembershipAnalytics, { type DatedSalesBill, type SalesBill } from "./MembershipAnalytics";
+import StockAlarm, { type AlarmCfg } from "./StockAlarm";
+import { FeeDuePopup } from "./FeeAlerts";
 import { enrollFromBillingAction, attachMemberToOrderAction, markMessageAction } from "@/app/pos/membership-actions";
 import { waLink } from "@/lib/membershipMessages";
 import { EMPTY_OVERVIEW, eligibleAmount, liveOffer, memberDiscount, type MemberMessage, type Overview } from "@/lib/membershipTypes";
@@ -615,6 +617,8 @@ export default function POSBilling() {
   const [detailOrderId, setDetailOrderId] = useState<string | null>(null);
   // Membership: plans, members and fees (from the first load), and the member discount on the current bill.
   const [mship, setMship] = useState<Overview>(EMPTY_OVERVIEW);
+  // Low-stock alarm switches (Settings → Alerts); off until the saved settings arrive.
+  const [alarmCfg, setAlarmCfg] = useState<AlarmCfg>({ on: false, sound: false });
   const [mshipApplied, setMshipApplied] = useState<{ memberNo: string; plan: string; pct: number; offerPct: number; fixed?: number; phone: string } | null>(null);
   // A membership the cashier chose to activate / upgrade / renew on this bill (done when the bill is completed).
   const [pendingEnroll, setPendingEnroll] = useState<PendingEnroll | null>(null);
@@ -814,6 +818,7 @@ export default function POSBilling() {
       const p = boot.profile;
       if (p) {
         setShopProfile({ shopName: p.shopName, phone: p.phone });
+        setAlarmCfg({ on: p.stockAlarm !== false, sound: p.stockAlarmSound !== false });
         billingDefaults.current = { gst: p.defaultGst, rate: p.gstRate, inclusive: p.gstInclusive };
         if (!defaultsApplied.current) {
           defaultsApplied.current = true; // only the first time, so a bill in progress is never changed
@@ -1106,6 +1111,15 @@ export default function POSBilling() {
       orders.map((o) => ({
         id: o.id, name: o.customerName, phone: (o.customerPhone || "").replace(/\D/g, "").slice(-10), subtotal: o.subtotal, discount: o.discount,
         completed: o.status === "Completed", date: o.date, total: o.grandTotal, refund: o.refundAmount ?? 0,
+      })),
+    [orders],
+  );
+  // Every bill with its date, for the Membership tab's own analytics (filtered there by period).
+  const memberSalesAll: DatedSalesBill[] = useMemo(
+    () =>
+      orders.map((o) => ({
+        phone: (o.customerPhone || "").replace(/\D/g, "").slice(-10), total: o.grandTotal, discount: o.discount, memberNo: o.memberNo ?? null,
+        loyaltyDiscount: o.loyaltyDiscount ?? 0, date: o.date,
       })),
     [orders],
   );
@@ -3736,7 +3750,10 @@ export default function POSBilling() {
         {role === "admin" && activeTab === "expenses" && <ExpensesPanel />}
         {role === "admin" && activeTab === "settings" && <SettingsPanel />}
         {activeTab === "loyalty" && <LoyaltyPanel admin={role === "admin"} />}
-        {activeTab === "membership" && <MembershipPanel shop={shopProfile.shopName} admin={role === "admin"} data={mship} setData={setMship} bills={billRows} categories={catalogCategories} productNames={catalogNames} />}
+        {activeTab === "membership" && <MembershipPanel shop={shopProfile.shopName} admin={role === "admin"} data={mship} setData={setMship} bills={billRows} sales={memberSalesAll} categories={catalogCategories} productNames={catalogNames} upi={upiCfg} />}
+
+        {role && <StockAlarm cfg={alarmCfg} admin={role === "admin"} onOpenInventory={() => selectTab("inventory")} refreshKey={orders.length} />}
+        {role && <FeeDuePopup data={mship} setData={setMship} upi={upiCfg} shop={shopProfile.shopName} onOpenMembership={() => selectTab("membership")} />}
 
         {role === "admin" && activeTab === "orders" && (
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 pr-2 animate-in fade-in duration-300">

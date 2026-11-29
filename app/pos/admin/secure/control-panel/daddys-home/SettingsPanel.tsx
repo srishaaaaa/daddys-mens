@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, KeyRound, Receipt, Loader2, QrCode, Save, Store } from "lucide-react";
+import { BellRing, CheckCircle2, KeyRound, Receipt, Loader2, QrCode, Save, Store, Volume2 } from "lucide-react";
+import { ALARM_EVENT, playAlarm, type AlarmCfg } from "./StockAlarm";
 import { UpiQrCard } from "@/app/_components/UpiQrCard";
 import { changePasscodeAction, getShopSettingsAction, saveShopSettingsAction } from "@/app/pos/settings-actions";
 import { unwrap } from "@/lib/actionResult";
@@ -14,8 +15,9 @@ type Form = {
   shopName: string; tagline: string; phone: string; email: string; address: string;
   upiId: string; upiName: string; upiPhone: string; upiQrMinutes: string; publicUrl: string;
   defaultGst: boolean; gstRate: string; gstInclusive: boolean;
+  stockAlarm: boolean; stockAlarmSound: boolean;
 };
-const EMPTY: Form = { shopName: "", tagline: "", phone: "", email: "", address: "", upiId: "", upiName: "", upiPhone: "", upiQrMinutes: "5", publicUrl: "", defaultGst: false, gstRate: "5", gstInclusive: false };
+const EMPTY: Form = { shopName: "", tagline: "", phone: "", email: "", address: "", upiId: "", upiName: "", upiPhone: "", upiQrMinutes: "5", publicUrl: "", defaultGst: false, gstRate: "5", gstInclusive: false, stockAlarm: true, stockAlarmSound: true };
 
 const field =
   "h-12 w-full rounded-xl bg-[#F6F3E9] px-4 text-[14px] font-medium text-slate-900 outline-none ring-[#C1272D]/15 transition placeholder:text-slate-400 focus:bg-white focus:ring-4";
@@ -24,11 +26,12 @@ const cardCls = "rounded-3xl border border-black/10 bg-white p-5 shadow-sm sm:p-
 
 /* Shop settings: shop details shown to customers, the UPI details for the counter QR and WhatsApp payment
    link, the website address that links point at, and the admin / staff passcodes. */
-type SettingsData = { shopName: string; tagline: string; phone: string; email: string; address: string; upiId: string; upiName: string; upiPhone: string; upiQrMinutes: number; publicUrl: string; defaultGst: boolean; gstRate: number; gstInclusive: boolean };
+type SettingsData = { shopName: string; tagline: string; phone: string; email: string; address: string; upiId: string; upiName: string; upiPhone: string; upiQrMinutes: number; publicUrl: string; defaultGst: boolean; gstRate: number; gstInclusive: boolean; stockAlarm?: boolean; stockAlarmSound?: boolean };
 const toForm = (s: SettingsData): Form => ({
   shopName: s.shopName, tagline: s.tagline, phone: s.phone, email: s.email, address: s.address,
   upiId: s.upiId, upiName: s.upiName, upiPhone: s.upiPhone, upiQrMinutes: String(s.upiQrMinutes), publicUrl: s.publicUrl,
   defaultGst: s.defaultGst, gstRate: String(s.gstRate), gstInclusive: s.gstInclusive,
+  stockAlarm: s.stockAlarm !== false, stockAlarmSound: s.stockAlarmSound !== false,
 });
 
 // Kept while the app is open, so the tab shows straight away and refreshes quietly.
@@ -81,7 +84,8 @@ export default function SettingsPanel() {
     setError(null);
     try {
       const s = await saveShopSettings({ ...f, upiQrMinutes: Number(f.upiQrMinutes), gstRate: Number(f.gstRate) });
-      settingsCache = { shopName: s.shopName, tagline: s.tagline, phone: s.phone, email: s.email, address: s.address, upiId: s.upiId, upiName: s.upiName, upiPhone: s.upiPhone, upiQrMinutes: s.upiQrMinutes, publicUrl: s.publicUrl, defaultGst: s.defaultGst, gstRate: s.gstRate, gstInclusive: s.gstInclusive };
+      settingsCache = s;
+      window.dispatchEvent(new CustomEvent<AlarmCfg>(ALARM_EVENT, { detail: { on: s.stockAlarm, sound: s.stockAlarmSound } }));
       setF(toForm(s));
       setSaved(toForm(s));
       setJustSaved(true);
@@ -224,6 +228,19 @@ export default function SettingsPanel() {
                 </div>
               </section>
 
+              <section className={`${cardCls} space-y-5`}>
+                <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
+                  <BellRing className="h-5 w-5 text-[#C1272D]" /> Alerts
+                </h3>
+                <p className="-mt-3 text-[12px] text-slate-500">Each product&apos;s alert limit is its &ldquo;Low Stock Alert&rdquo; number in Inventory. Fee-due alerts are under Membership → Settings.</p>
+                <Toggle on={f.stockAlarm} onChange={(v) => setF({ ...f, stockAlarm: v })} title="Low-stock alarm"
+                  hint="A pop-up on every screen when a product is at or below its alert limit. Acknowledging it keeps it quiet until another product runs low." />
+                <Toggle on={f.stockAlarm && f.stockAlarmSound} disabled={!f.stockAlarm} onChange={(v) => setF({ ...f, stockAlarmSound: v })} title="Alarm sound"
+                  hint="Beeps every few seconds until someone acknowledges the alarm." />
+                <button type="button" onClick={playAlarm} className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-black/10 bg-white px-4 py-2.5 text-[12px] font-extrabold uppercase tracking-wide text-slate-800 hover:bg-slate-50">
+                  <Volume2 className="h-4 w-4" /> Test sound
+                </button>
+              </section>
             </div>
           </div>
         )}
@@ -318,5 +335,20 @@ function PasscodeCard() {
         {busy ? "Changing…" : `Change ${role} passcode`}
       </button>
     </form>
+  );
+}
+
+function Toggle({ on, onChange, title, hint, disabled }: { on: boolean; onChange: (v: boolean) => void; title: string; hint: string; disabled?: boolean }) {
+  return (
+    <div className={`flex items-start justify-between gap-4 rounded-2xl border border-black/10 bg-[#FDFCF7] px-4 py-3.5 ${disabled ? "opacity-50" : ""}`}>
+      <div>
+        <p className="text-[14px] font-bold text-slate-900">{title}</p>
+        <p className="mt-0.5 text-[12px] text-slate-500">{hint}</p>
+      </div>
+      <button type="button" role="switch" aria-checked={on} aria-label={title} disabled={disabled} onClick={() => onChange(!on)}
+        className={`relative mt-0.5 h-6 w-11 shrink-0 cursor-pointer rounded-full transition disabled:cursor-not-allowed ${on ? "bg-[#C1272D]" : "bg-slate-300"}`}>
+        <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} />
+      </button>
+    </div>
   );
 }

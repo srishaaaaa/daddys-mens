@@ -1,9 +1,14 @@
 "use server";
 
-import { requireAdmin } from "@/lib/auth";
+import { requireAdmin, requireStaff } from "@/lib/auth";
 import * as inv from "@/lib/inventory";
 import type { InventoryInput, StockAdjustType } from "@/lib/inventory";
 
+/** Products at or below their low-stock limit, for the alarm on the billing screen (staff see it too). */
+export async function lowStockAction() {
+  await requireStaff();
+  return inv.listLowStock();
+}
 export async function listInventoryAction() {
   await requireAdmin();
   return inv.listInventory();
