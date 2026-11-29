@@ -1,8 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BellRing, CheckCircle2, KeyRound, Receipt, Loader2, QrCode, Save, Store, Volume2 } from "lucide-react";
+import { BellRing, CheckCircle2, IdCard, KeyRound, Receipt, Loader2, QrCode, Save, Store, Volume2 } from "lucide-react";
 import { ALARM_EVENT, playAlarm, type AlarmCfg } from "./StockAlarm";
+import { MEMBER_SETTINGS_EVENT } from "./FeeAlerts";
+import { getMembershipSettingsAction, saveMembershipSettingsAction } from "@/app/pos/membership-actions";
+import type { MemberSettings } from "@/lib/membershipTypes";
 import { UpiQrCard } from "@/app/_components/UpiQrCard";
 import { changePasscodeAction, getShopSettingsAction, saveShopSettingsAction } from "@/app/pos/settings-actions";
 import { unwrap } from "@/lib/actionResult";
@@ -77,12 +80,41 @@ export default function SettingsPanel() {
     };
   }, []);
 
-  const dirty = JSON.stringify(f) !== JSON.stringify(saved);
+  // Membership fee alert: kept with the membership settings, edited here in its own card.
+  const [ms, setMs] = useState<MemberSettings | null>(null);
+  const [msSaved, setMsSaved] = useState<MemberSettings | null>(null);
+  useEffect(() => {
+    let live = true;
+    getMembershipSettingsAction()
+      .then((m) => {
+        if (!live) return;
+        setMs(m);
+        setMsSaved(m);
+      })
+      .catch(() => { /* membership not set up: the card says so */ });
+    return () => {
+      live = false;
+    };
+  }, []);
+  const shopDirty = JSON.stringify(f) !== JSON.stringify(saved);
+  const msDirty = !!ms && JSON.stringify(ms) !== JSON.stringify(msSaved);
+  const dirty = shopDirty || msDirty;
 
   const save = async () => {
     setSaving(true);
     setError(null);
     try {
+      if (msDirty && ms) {
+        const m = await unwrap(saveMembershipSettingsAction(ms));
+        setMs(m);
+        setMsSaved(m);
+        window.dispatchEvent(new CustomEvent<MemberSettings>(MEMBER_SETTINGS_EVENT, { detail: m }));
+      }
+      if (!shopDirty) {
+        setJustSaved(true);
+        setTimeout(() => setJustSaved(false), 2500);
+        return;
+      }
       const s = await saveShopSettings({ ...f, upiQrMinutes: Number(f.upiQrMinutes), gstRate: Number(f.gstRate) });
       settingsCache = s;
       window.dispatchEvent(new CustomEvent<AlarmCfg>(ALARM_EVENT, { detail: { on: s.stockAlarm, sound: s.stockAlarmSound } }));
@@ -230,9 +262,9 @@ export default function SettingsPanel() {
 
               <section className={`${cardCls} space-y-5`}>
                 <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
-                  <BellRing className="h-5 w-5 text-[#C1272D]" /> Alerts
+                  <BellRing className="h-5 w-5 text-[#C1272D]" /> Inventory stock alert
                 </h3>
-                <p className="-mt-3 text-[12px] text-slate-500">Each product&apos;s alert limit is its &ldquo;Low Stock Alert&rdquo; number in Inventory. Fee-due alerts are under Membership → Settings.</p>
+                <p className="-mt-3 text-[12px] text-slate-500">Each product&apos;s limit is its &ldquo;Low Stock Alert&rdquo; number in Inventory. Products without one never alert.</p>
                 <Toggle on={f.stockAlarm} onChange={(v) => setF({ ...f, stockAlarm: v })} title="Low-stock alarm"
                   hint="A pop-up on every screen when a product is at or below its alert limit. Acknowledging it keeps it quiet until another product runs low." />
                 <Toggle on={f.stockAlarm && f.stockAlarmSound} disabled={!f.stockAlarm} onChange={(v) => setF({ ...f, stockAlarmSound: v })} title="Alarm sound"
@@ -240,6 +272,29 @@ export default function SettingsPanel() {
                 <button type="button" onClick={playAlarm} className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-black/10 bg-white px-4 py-2.5 text-[12px] font-extrabold uppercase tracking-wide text-slate-800 hover:bg-slate-50">
                   <Volume2 className="h-4 w-4" /> Test sound
                 </button>
+              </section>
+
+              <section className={`${cardCls} space-y-5`}>
+                <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
+                  <IdCard className="h-5 w-5 text-[#C1272D]" /> Membership fee alert
+                </h3>
+                <p className="-mt-3 text-[12px] text-slate-500">For membership fees marked &ldquo;Pending&rdquo; with a pay-by date.</p>
+                {!ms ? (
+                  <p className="rounded-xl bg-[#F6F3E9] px-4 py-4 text-[13px] text-slate-500">Loading… (if this stays, membership isn&apos;t set up in the database yet).</p>
+                ) : (
+                  <>
+                    <Toggle on={ms.feeAlerts} onChange={(v) => setMs({ ...ms, feeAlerts: v })} title="Fee-due alert"
+                      hint="A pop-up lists members whose fee has reached its pay-by date, with Collect and WhatsApp reminder buttons. It shows once a day, and again when another fee falls due." />
+                    <Toggle on={ms.feeAlerts && ms.feeAlertSound} disabled={!ms.feeAlerts} onChange={(v) => setMs({ ...ms, feeAlertSound: v })} title="Alert sound"
+                      hint="A short beep when the fee alert pops up." />
+                    <Toggle on={ms.msgFee} onChange={(v) => setMs({ ...ms, msgFee: v })} title="WhatsApp fee reminder"
+                      hint="Prepares a reminder message on the due date, ready to send from Membership → WhatsApp messages." />
+                    {input("Default time to pay (days)",
+                      <input className={`${field} max-w-[140px]`} type="number" min={0} max={365} value={ms.feeDueDays}
+                        onChange={(e) => setMs({ ...ms, feeDueDays: Math.max(0, Math.min(365, Math.round(Number(e.target.value) || 0))) })} />,
+                      "When a fee is marked Pending, the pay-by date starts this many days ahead. It can be changed on each member.")}
+                  </>
+                )}
               </section>
             </div>
           </div>

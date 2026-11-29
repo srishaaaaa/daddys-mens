@@ -43,6 +43,11 @@ export async function savePlanAction(i: m.PlanInput) {
   await requireAdmin();
   return run(() => m.savePlan(i));
 }
+/** Just the membership settings (for the fee-alert card on the Settings page). */
+export async function getMembershipSettingsAction() {
+  await requireAdmin();
+  return m.getSettings();
+}
 export async function saveMembershipSettingsAction(s: MemberSettings) {
   await requireAdmin();
   return run(() => m.saveSettings(s));

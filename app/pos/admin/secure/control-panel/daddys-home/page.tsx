@@ -53,7 +53,7 @@ import MembershipPanel, { applyResult, type BillRow } from "./MembershipPanel";
 import MembershipBillingBox, { type PendingEnroll } from "./MembershipBillingBox";
 import MembershipAnalytics, { type DatedSalesBill, type SalesBill } from "./MembershipAnalytics";
 import StockAlarm, { type AlarmCfg } from "./StockAlarm";
-import { FeeDuePopup } from "./FeeAlerts";
+import { FeeDuePopup, MEMBER_SETTINGS_EVENT } from "./FeeAlerts";
 import { enrollFromBillingAction, attachMemberToOrderAction, markMessageAction } from "@/app/pos/membership-actions";
 import { waLink } from "@/lib/membershipMessages";
 import { EMPTY_OVERVIEW, eligibleAmount, liveOffer, memberDiscount, type MemberMessage, type Overview } from "@/lib/membershipTypes";
@@ -619,6 +619,11 @@ export default function POSBilling() {
   const [mship, setMship] = useState<Overview>(EMPTY_OVERVIEW);
   // Low-stock alarm switches (Settings → Alerts); off until the saved settings arrive.
   const [alarmCfg, setAlarmCfg] = useState<AlarmCfg>({ on: false, sound: false });
+  useEffect(() => {
+    const on = (e: Event) => setMship((d) => ({ ...d, settings: (e as CustomEvent<Overview["settings"]>).detail }));
+    window.addEventListener(MEMBER_SETTINGS_EVENT, on);
+    return () => window.removeEventListener(MEMBER_SETTINGS_EVENT, on);
+  }, []);
   const [mshipApplied, setMshipApplied] = useState<{ memberNo: string; plan: string; pct: number; offerPct: number; fixed?: number; phone: string } | null>(null);
   // A membership the cashier chose to activate / upgrade / renew on this bill (done when the bill is completed).
   const [pendingEnroll, setPendingEnroll] = useState<PendingEnroll | null>(null);

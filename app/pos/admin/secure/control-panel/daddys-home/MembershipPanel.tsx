@@ -1026,24 +1026,7 @@ function SettingsModal({ settings, onClose, onSaved }: { settings: MemberSetting
           </div>
           <p className="mt-1.5 text-[11.5px] text-slate-500">Messages are prepared automatically when the event happens and wait in the WhatsApp list for one tap to send. Switched-off kinds are not prepared.</p>
         </div>
-        <div>
-          <p className={labelCls}>Pending fees</p>
-          <div className="space-y-2">
-            <label className="flex cursor-pointer items-start justify-between gap-3 rounded-xl border border-black/10 bg-white px-4 py-3 text-[13px] font-semibold text-slate-800">
-              <span>Alert when a pending fee is due<span className="mt-0.5 block text-[11.5px] font-normal text-slate-500">A pop-up lists members whose fee has reached its pay-by date, with Collect and WhatsApp reminder buttons. It shows once a day, and again when another fee falls due.</span></span>
-              <input type="checkbox" className="mt-1 h-4 w-4 accent-[#C1272D]" checked={s.feeAlerts} onChange={(e) => setS({ ...s, feeAlerts: e.target.checked })} />
-            </label>
-            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-black/10 bg-white px-4 py-2.5 text-[13px] font-semibold text-slate-800">
-              Prepare a WhatsApp fee reminder on the due date
-              <input type="checkbox" className="h-4 w-4 accent-[#C1272D]" checked={s.msgFee} onChange={(e) => setS({ ...s, msgFee: e.target.checked })} />
-            </label>
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-black/10 bg-white px-4 py-2.5 text-[13px] font-semibold text-slate-800">
-              Default time to pay (days)
-              <input type="number" min={0} max={365} className="w-20 rounded-lg border border-black/10 bg-[#F6F3E9] px-2 py-1 text-right text-[13px] font-bold outline-none focus:ring-2 ring-[#C1272D]/20" value={s.feeDueDays}
-                onChange={(e) => setS({ ...s, feeDueDays: Math.max(0, Math.min(365, Math.round(Number(e.target.value) || 0))) })} />
-            </label>
-          </div>
-        </div>
+        <p className="rounded-xl bg-[#F6F3E9] px-4 py-3 text-[12px] text-slate-600">Fee-due alerts, their sound, WhatsApp fee reminders and the default time to pay are under <b>Settings → Membership fee alert</b>.</p>
         <div>
           <p className={labelCls}>Remind before expiry</p>
           <div className="flex flex-wrap gap-2">

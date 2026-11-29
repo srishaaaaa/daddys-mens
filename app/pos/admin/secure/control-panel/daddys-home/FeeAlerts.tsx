@@ -9,6 +9,7 @@ import { unwrap } from "@/lib/actionResult";
 import { UpiQrCard } from "@/app/_components/UpiQrCard";
 import { Btn, Modal, cx, field, labelCls, rupee } from "./loyaltyKit";
 import { applyResult } from "./MembershipPanel";
+import { playAlarm } from "./StockAlarm";
 
 /* Pending membership fees: collecting one (cash, UPI with a QR, or card), moving its due date, and the pop-up
    that appears when fees reach their due date (switched on or off in Membership → Settings). */
@@ -114,6 +115,8 @@ export function feeReminder(m: Member & { feeDueDate: string }, amount: number, 
 }
 
 const ACK_KEY = "pos_fee_alert_ack";
+/** Fired by Settings after the membership fee alert settings are saved (detail: the new MemberSettings). */
+export const MEMBER_SETTINGS_EVENT = "pos:member-settings";
 
 /** Pops up once a day (and again whenever another fee becomes due) while any pending fee has reached its due date. */
 export function FeeDuePopup({ data, setData, upi, shop, onOpenMembership }: {
@@ -136,6 +139,11 @@ export function FeeDuePopup({ data, setData, upi, shop, onOpenMembership }: {
 
   // Acknowledged today with the same people due → stay quiet. A new name (or a new day) shows it again.
   const seen = ack === null || (ack.startsWith(`${today}|`) && due.every((m) => ack.includes(`${m.id}:${m.feeDueDate}`)));
+  const showing = due.length > 0 && !seen;
+  const sound = data.settings.feeAlertSound;
+  useEffect(() => {
+    if (showing && sound) playAlarm();
+  }, [showing, sound]);
   const dismiss = () => {
     try {
       localStorage.setItem(ACK_KEY, sig);

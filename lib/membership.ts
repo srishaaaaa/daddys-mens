@@ -80,6 +80,7 @@ const settingsOf = (r: any): MemberSettings =>
         msgExpiry: r.msg_expiry !== false, msgEligibility: r.msg_eligibility !== false, msgOffers: r.msg_offers !== false, countCurrentBill: r.count_current_bill !== false,
         reminderDays: String(r.reminder_days ?? "7,3,0").split(",").map((x) => Number(x.trim())).filter((n) => Number.isInteger(n) && n >= 0 && n <= 60),
         feeAlerts: r.fee_alerts !== false,
+        feeAlertSound: r.fee_alert_sound !== false,
         feeDueDays: Number.isInteger(r.fee_due_days) ? r.fee_due_days : DEFAULT_SETTINGS.feeDueDays,
         msgFee: r.msg_fee !== false,
       }
@@ -104,7 +105,7 @@ export async function saveSettings(s: MemberSettings): Promise<MemberSettings> {
       id: "default", eligibility_basis: s.basis === "subtotal" ? "subtotal" : "net",
       msg_activation: !!s.msgActivation, msg_upgrade: !!s.msgUpgrade, msg_renewal: !!s.msgRenewal, msg_expiry: !!s.msgExpiry,
       msg_eligibility: !!s.msgEligibility, msg_offers: !!s.msgOffers, count_current_bill: s.countCurrentBill !== false, reminder_days: days.join(","),
-      fee_alerts: s.feeAlerts !== false, fee_due_days: dueDays(s.feeDueDays), msg_fee: s.msgFee !== false, updated_at: new Date().toISOString(),
+      fee_alerts: s.feeAlerts !== false, fee_alert_sound: s.feeAlertSound !== false, fee_due_days: dueDays(s.feeDueDays), msg_fee: s.msgFee !== false, updated_at: new Date().toISOString(),
     })
     .select("*")
     .single();

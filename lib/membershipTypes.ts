@@ -81,6 +81,8 @@ export type MemberSettings = {
   reminderDays: number[];
   /** pop up an alert when a pending fee reaches its due date */
   feeAlerts: boolean;
+  /** the fee alert beeps when it pops up */
+  feeAlertSound: boolean;
   /** a pending fee is due this many days after joining / renewing, unless another date is picked */
   feeDueDays: number;
   /** prepare a WhatsApp fee reminder when a pending fee becomes due */
@@ -88,7 +90,7 @@ export type MemberSettings = {
 };
 export const DEFAULT_SETTINGS: MemberSettings = {
   basis: "net", msgActivation: true, msgUpgrade: true, msgRenewal: true, msgExpiry: true, msgEligibility: true, msgOffers: true, countCurrentBill: true, reminderDays: [7, 3, 0],
-  feeAlerts: true, feeDueDays: 7, msgFee: true,
+  feeAlerts: true, feeAlertSound: true, feeDueDays: 7, msgFee: true,
 };
 
 export type MemberEvent = {
