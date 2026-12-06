@@ -548,6 +548,8 @@ export default function POSBilling() {
   // Loyalty: the member for the phone typed in billing, points being used, gifts handed over.
   const [member, setMember] = useState<(LoyaltyLookup & { products: { id: string; name: string; category: string }[] }) | null>(null);
   const [pointsToUse, setPointsToUse] = useState(0);
+  // The points are chosen automatically for the bill; once the cashier types or clears the box, they are left alone.
+  const [pointsManual, setPointsManual] = useState(false);
   const [claimedVouchers, setClaimedVouchers] = useState<string[]>([]);
   const [enrolling, setEnrolling] = useState(false);
   const [billOffers, setBillOffers] = useState<GiftOffer[]>([]);
@@ -563,6 +565,7 @@ export default function POSBilling() {
   };
   useEffect(() => {
     setPointsToUse(0);
+    setPointsManual(false);
     setClaimedVouchers([]);
     if (customerPhone.length !== 10) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -1186,6 +1189,12 @@ export default function POSBilling() {
   })();
   const loyaltyPoints = loyaltyCap && loyaltyCap.maxPoints > 0 && pointsToUse >= loyaltyCap.minPoints ? Math.min(pointsToUse, loyaltyCap.maxPoints) : 0;
   const loyaltyDiscount = member?.customer && loyaltyPoints > 0 ? pointsValue(loyaltyPoints, member.config) : 0;
+  // Automatic choice: the most points the shop's rules allow on this bill amount (the range follows the bill, so this
+  // follows it too). Nothing is chosen when the bill is too small, or when the rules don't allow points here.
+  const autoPoints = loyaltyCap && loyaltyCap.maxPoints > 0 && loyaltyCap.maxPoints >= loyaltyCap.minPoints ? loyaltyCap.maxPoints : 0;
+  useEffect(() => {
+    if (!pointsManual && pointsToUse !== autoPoints) setPointsToUse(autoPoints);
+  }, [autoPoints, pointsManual, pointsToUse]);
   const calculatedDiscount = Math.min(subtotal, manualDiscount + loyaltyDiscount);
 
   // Bill offers (work for any customer): which ones this bill qualifies for right now.
@@ -1488,6 +1497,7 @@ export default function POSBilling() {
     setUpiVia("");
     setLinkSent(false);
     setPointsToUse(0);
+    setPointsManual(false);
     setClaimedVouchers([]);
     setMember(null);
     setSplitCash("");
@@ -3280,12 +3290,18 @@ export default function POSBilling() {
                                   value={pointsToUse || ""}
                                   placeholder={`Use ${loyaltyCap.minPoints}–${loyaltyCap.maxPoints} points`}
                                   onWheel={(e) => e.currentTarget.blur()}
-                                  onChange={(e) => setPointsToUse(Math.max(0, Math.floor(parseFloat(e.target.value) || 0)))}
+                                  onChange={(e) => {
+                                    setPointsManual(true);
+                                    setPointsToUse(Math.max(0, Math.floor(parseFloat(e.target.value) || 0)));
+                                  }}
                                   className="flex-1 min-w-0 bg-white border border-emerald-200 rounded-lg px-3 py-2 text-xs font-bold focus:outline-none focus:border-emerald-500"
                                 />
                                 <button
                                   type="button"
-                                  onClick={() => setPointsToUse(loyaltyCap.maxPoints)}
+                                  onClick={() => {
+                                    setPointsManual(false);
+                                    setPointsToUse(loyaltyCap.maxPoints);
+                                  }}
                                   className="px-2.5 py-2 rounded-lg bg-white border border-emerald-300 text-[10px] font-bold uppercase text-emerald-800 hover:bg-emerald-100 cursor-pointer"
                                 >
                                   Max
@@ -3300,7 +3316,11 @@ export default function POSBilling() {
                             {loyaltyDiscount > 0 && (
                               <p className="text-[11px] font-bold text-emerald-800">
                                 {loyaltyPoints} points = ₹{loyaltyDiscount.toLocaleString("en-IN")} off this bill
+                                {!pointsManual && <span className="ml-1 font-semibold text-emerald-700">· chosen automatically for this amount</span>}
                               </p>
+                            )}
+                            {pointsManual && autoPoints > 0 && loyaltyPoints !== autoPoints && (
+                              <button type="button" onClick={() => setPointsManual(false)} className="cursor-pointer text-left text-[10px] font-bold uppercase tracking-wider text-emerald-800 underline">Choose automatically again</button>
                             )}
                             {member.vouchers.length > 0 && (
                               <div className="space-y-1.5 border-t border-emerald-200 pt-2">
