@@ -3281,7 +3281,6 @@ export default function POSBilling() {
                             {loyaltyCap && loyaltyCap.maxPoints > 0 ? (
                               <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white/70 px-3 py-2" title="Points are chosen automatically for the bill amount and can't be changed">
                                 <span className="flex items-center gap-1.5 text-xs font-black text-emerald-900"><Lock className="h-3.5 w-3.5 text-emerald-700" /> {loyaltyPoints > 0 ? `${loyaltyPoints} points` : "No points on this bill"}</span>
-                                <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Automatic · {loyaltyCap.minPoints}–{loyaltyCap.maxPoints}</span>
                               </div>
                             ) : (
                               loyaltyCap?.reason && <p className="text-[10px] font-semibold text-emerald-900/70">{loyaltyCap.reason}</p>
