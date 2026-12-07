@@ -51,7 +51,7 @@ import CouponsPanel from "./CouponsPanel";
 import LoyaltyPanel, { prefetchLoyalty } from "./LoyaltyPanel";
 import MembershipPanel, { applyResult, type BillRow } from "./MembershipPanel";
 import MembershipBillingBox, { type PendingEnroll } from "./MembershipBillingBox";
-import MembershipAnalytics, { type DatedSalesBill, type SalesBill } from "./MembershipAnalytics";
+import type { DatedSalesBill } from "./MembershipAnalytics";
 import StockAlarm, { type AlarmCfg } from "./StockAlarm";
 import { FeeDuePopup, MEMBER_SETTINGS_EVENT } from "./FeeAlerts";
 import { enrollFromBillingAction, attachMemberToOrderAction, markMessageAction } from "@/app/pos/membership-actions";
@@ -1848,21 +1848,15 @@ export default function POSBilling() {
   // Discounts and programmes: who got what off, split by where it came from.
   const loyOf = (o: CompletedOrder) => o.loyaltyDiscount ?? 0;
   const slotOf = (o: CompletedOrder) => Math.max(0, o.discount - loyOf(o));
-  const memberBills = analyticsFilteredOrders.filter((o) => o.memberNo && slotOf(o) > 0);
-  const memberDiscountTotal = memberBills.reduce((a, o) => a + slotOf(o), 0);
   const loyaltyBills = analyticsFilteredOrders.filter((o) => loyOf(o) > 0);
   const loyaltyDiscountTotal = loyaltyBills.reduce((a, o) => a + loyOf(o), 0);
   const loyaltyPointsUsedTotal = loyaltyBills.reduce((a, o) => a + (o.loyaltyUsed ?? 0), 0);
   const loyaltyPointsEarnedTotal = analyticsFilteredOrders.reduce((a, o) => a + (o.loyaltyEarned ?? 0), 0);
   const otherDiscountBills = analyticsFilteredOrders.filter((o) => !o.memberNo && slotOf(o) > 0);
   const otherDiscountTotal = otherDiscountBills.reduce((a, o) => a + slotOf(o), 0);
-  const memberActive = mship.members.filter((m) => !m.off && !(m.expiresAt && m.expiresAt < new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }))).length;
 
   const refundBills = analyticsFilteredOrders.filter((o) => (o.refundAmount ?? 0) > 0);
   const refundTotal = refundBills.reduce((a, o) => a + (o.refundAmount ?? 0), 0);
-  const salesBills: SalesBill[] = analyticsFilteredOrders.map((o) => ({
-    phone: (o.customerPhone || "").replace(/\D/g, "").slice(-10), total: o.grandTotal, discount: o.discount, memberNo: o.memberNo ?? null, loyaltyDiscount: o.loyaltyDiscount ?? 0,
-  }));
 
   // GST invoices vs non-GST bills
   const gstOrdersList = analyticsFilteredOrders.filter(isGstOrder);
@@ -4530,17 +4524,14 @@ export default function POSBilling() {
                   Split bills are already included in the Cash, GPay / UPI and Card boxes (the Split box shows how much of them came from split payments).
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-2">
-                  <AnalyticsCard label="Member Discounts" tone="green" icon={<IdCard className="w-4 h-4" />} value={`₹${inr2(memberDiscountTotal)}`} sub={`${plural(memberBills.length, "bill")} · ${memberActive} active member${memberActive === 1 ? "" : "s"}`} />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-2">
                   <AnalyticsCard label="Loyalty Points Redeemed" tone="pink" icon={<Star className="w-4 h-4" />} value={`₹${inr2(loyaltyDiscountTotal)}`} sub={`${loyaltyPointsUsedTotal.toLocaleString("en-IN")} pts used · ${plural(loyaltyBills.length, "bill")}`} />
                   <AnalyticsCard label="Loyalty Points Earned" tone="violet" icon={<Star className="w-4 h-4" />} value={loyaltyPointsEarnedTotal.toLocaleString("en-IN")} sub="from these bills" />
                   <AnalyticsCard label="Coupon / Manual Discounts" icon={<Percent className="w-4 h-4" />} value={`₹${inr2(otherDiscountTotal)}`} sub={plural(otherDiscountBills.length, "bill")} />
                 </div>
                 <p className="mb-8 text-[11.5px] text-[#4A4038]">
-                  Membership fees collected so far: <b>₹{inr2(mship.revenue)}</b> ({mship.members.length} member{mship.members.length === 1 ? "" : "s"} in total). Each discount is counted once, under where it came from.{refundTotal > 0 && <> Refunds handed back: <b>₹{inr2(refundTotal)}</b> on {plural(refundBills.length, "bill")} (they are still inside the revenue above; net of refunds it is ₹{inr2(totalRevenueAmount - refundTotal)}).</>}
+                  Each discount is counted once, under where it came from.{refundTotal > 0 && <> Refunds handed back: <b>₹{inr2(refundTotal)}</b> on {plural(refundBills.length, "bill")} (they are still inside the revenue above; net of refunds it is ₹{inr2(totalRevenueAmount - refundTotal)}).</>}
                 </p>
-
-                <MembershipAnalytics data={mship} allBills={billRows} salesBills={salesBills} />
 
                 {/* Main Charts & Breakdowns */}
                 <div className="flex flex-col lg:grid lg:grid-cols-12 gap-6">
