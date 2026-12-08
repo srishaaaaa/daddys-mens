@@ -89,7 +89,9 @@ export default function LoyaltySettings({ d, reload }: { d: LoyaltyData; reload:
               loyaltySettingsRows(d.config, d.products, d.audit.filter((a) => a.action === "settings").map((a) => ({ when: fmtDateTime(a.createdAt), who: a.actor, reason: a.reason }))),
             )
           }
-        />
+        >
+          Excel · settings
+        </ExcelBtn>
         <Btn disabled={!dirty || busy} onClick={() => setC(structuredClone(d.config))}>Discard</Btn>
         <Btn kind="red" disabled={!dirty || busy || !rangesValid(c.redeem.ranges)} onClick={save}>{busy ? "Saving…" : "Save settings"}</Btn>
         </div>
