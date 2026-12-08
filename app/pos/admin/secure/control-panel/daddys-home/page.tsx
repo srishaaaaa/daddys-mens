@@ -1845,16 +1845,6 @@ export default function POSBilling() {
     .filter((o) => o.source === "OFFLINE")
     .reduce((acc, o) => acc + o.grandTotal, 0);
 
-  // Discounts and programmes: who got what off, split by where it came from.
-  const loyOf = (o: CompletedOrder) => o.loyaltyDiscount ?? 0;
-  const slotOf = (o: CompletedOrder) => Math.max(0, o.discount - loyOf(o));
-  const loyaltyBills = analyticsFilteredOrders.filter((o) => loyOf(o) > 0);
-  const loyaltyDiscountTotal = loyaltyBills.reduce((a, o) => a + loyOf(o), 0);
-  const loyaltyPointsUsedTotal = loyaltyBills.reduce((a, o) => a + (o.loyaltyUsed ?? 0), 0);
-  const loyaltyPointsEarnedTotal = analyticsFilteredOrders.reduce((a, o) => a + (o.loyaltyEarned ?? 0), 0);
-  const otherDiscountBills = analyticsFilteredOrders.filter((o) => !o.memberNo && slotOf(o) > 0);
-  const otherDiscountTotal = otherDiscountBills.reduce((a, o) => a + slotOf(o), 0);
-
   const refundBills = analyticsFilteredOrders.filter((o) => (o.refundAmount ?? 0) > 0);
   const refundTotal = refundBills.reduce((a, o) => a + (o.refundAmount ?? 0), 0);
 
@@ -4520,18 +4510,15 @@ export default function POSBilling() {
                     sub={`${splitOrdersList.length} bill${splitOrdersList.length === 1 ? "" : "s"} - Cash ₹${inr2(sumSplit("splitCash"))} + UPI ₹${inr2(sumSplit("splitUpi"))}${sumSplit("splitCard") > 0 ? ` + Card ₹${inr2(sumSplit("splitCard"))}` : ""}`} />
                   <AnalyticsCard label="Card Received" tone="violet" icon={<IndianRupee className="w-4 h-4" />} value={`₹${inr2(cardReceivedTotal)}`} sub={`${plural(cardOrdersList.length + splitOrdersList.filter((o) => (o.splitCard ?? 0) > 0).length, "bill")}`} />
                 </div>
-                <p className="mb-4 text-[11.5px] text-[#4A4038]">
+                <p className="mb-8 text-[11.5px] text-[#4A4038]">
                   Split bills are already included in the Cash, GPay / UPI and Card boxes (the Split box shows how much of them came from split payments).
                 </p>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-2">
-                  <AnalyticsCard label="Loyalty Points Redeemed" tone="pink" icon={<Star className="w-4 h-4" />} value={`₹${inr2(loyaltyDiscountTotal)}`} sub={`${loyaltyPointsUsedTotal.toLocaleString("en-IN")} pts used · ${plural(loyaltyBills.length, "bill")}`} />
-                  <AnalyticsCard label="Loyalty Points Earned" tone="violet" icon={<Star className="w-4 h-4" />} value={loyaltyPointsEarnedTotal.toLocaleString("en-IN")} sub="from these bills" />
-                  <AnalyticsCard label="Coupon / Manual Discounts" icon={<Percent className="w-4 h-4" />} value={`₹${inr2(otherDiscountTotal)}`} sub={plural(otherDiscountBills.length, "bill")} />
-                </div>
-                <p className="mb-8 text-[11.5px] text-[#4A4038]">
-                  Each discount is counted once, under where it came from.{refundTotal > 0 && <> Refunds handed back: <b>₹{inr2(refundTotal)}</b> on {plural(refundBills.length, "bill")} (they are still inside the revenue above; net of refunds it is ₹{inr2(totalRevenueAmount - refundTotal)}).</>}
-                </p>
+                {refundTotal > 0 && (
+                  <p className="mb-8 text-[11.5px] text-[#4A4038]">
+                    Refunds handed back: <b>₹{inr2(refundTotal)}</b> on {plural(refundBills.length, "bill")} (they are still inside the revenue above; net of refunds it is ₹{inr2(totalRevenueAmount - refundTotal)}).
+                  </p>
+                )}
 
                 {/* Main Charts & Breakdowns */}
                 <div className="flex flex-col lg:grid lg:grid-cols-12 gap-6">
