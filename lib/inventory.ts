@@ -263,11 +263,12 @@ export async function listStockMovements(): Promise<StockMovement[]> {
 // ── Low-stock alarm ───────────────────────────────────────────────
 export type LowStockItem = { id: string; name: string; category: string; stock: number; limit: number };
 
-/** Active products whose stock is at or below their own "Low Stock Alert" number (items without one are skipped). */
+/** Active products whose stock is at or below their own "Low Stock Alert" number. A product that has run out (0 or less)
+    always counts, even with no number set. Services and products whose stock isn't tracked are skipped. */
 export async function listLowStock(): Promise<LowStockItem[]> {
   const items = await listInventory();
   return items
-    .filter((p) => p.item_type !== "SERVICE" && p.is_active && (p.low_stock_alert ?? 0) > 0 && p.current_stock !== null && p.current_stock <= (p.low_stock_alert ?? 0))
+    .filter((p) => p.item_type !== "SERVICE" && p.is_active && p.current_stock !== null && p.current_stock <= (p.low_stock_alert ?? 0))
     .map((p) => ({ id: p.id, name: p.name, category: p.category, stock: Number(p.current_stock), limit: Number(p.low_stock_alert) }))
     .sort((a, b) => a.stock - b.stock || a.name.localeCompare(b.name));
 }

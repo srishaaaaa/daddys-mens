@@ -3730,7 +3730,7 @@ export default function POSBilling() {
         {activeTab === "loyalty" && <LoyaltyPanel admin={role === "admin"} />}
         {activeTab === "membership" && <MembershipPanel shop={shopProfile.shopName} admin={role === "admin"} data={mship} setData={setMship} bills={billRows} sales={memberSalesAll} categories={catalogCategories} productNames={catalogNames} upi={upiCfg} />}
 
-        {role && <StockAlarm cfg={alarmCfg} admin={role === "admin"} onOpenInventory={() => selectTab("inventory")} refreshKey={orders.length} />}
+        {role && <StockAlarm cfg={alarmCfg} admin={role === "admin"} onOpenInventory={() => selectTab("inventory")} refreshKey={`${orders.length}:${activeTab}`} />}
         {role && <FeeDuePopup data={mship} setData={setMship} upi={upiCfg} shop={shopProfile.shopName} onOpenMembership={() => selectTab("membership")} />}
 
         {role === "admin" && activeTab === "orders" && (

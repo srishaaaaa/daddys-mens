@@ -264,7 +264,7 @@ export default function SettingsPanel() {
                 <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
                   <BellRing className="h-5 w-5 text-[#C1272D]" /> Inventory stock alert
                 </h3>
-                <p className="-mt-3 text-[12px] text-slate-500">Each product&apos;s limit is its &ldquo;Low Stock Alert&rdquo; number in Inventory. Products without one never alert.</p>
+                <p className="-mt-3 text-[12px] text-slate-500">Each product&apos;s limit is its &ldquo;Low Stock Alert&rdquo; number in Inventory. A product that runs out (0 in stock) always alerts. Products with no stock quantity entered are not tracked.</p>
                 <Toggle on={f.stockAlarm} onChange={(v) => setF({ ...f, stockAlarm: v })} title="Low-stock alarm"
                   hint="A pop-up on every screen when a product is at or below its alert limit. Acknowledging it keeps it quiet until another product runs low." />
                 <Toggle on={f.stockAlarm && f.stockAlarmSound} disabled={!f.stockAlarm} onChange={(v) => setF({ ...f, stockAlarmSound: v })} title="Alarm sound"
