@@ -64,9 +64,9 @@ export function printCss(p: PrintPrefs): string {
   return `
 @media print {
   @page { size: ${page}; margin: 0; }
-  html, body { background: #F7F7F7 !important; }
-  body > div { padding: ${p.size === "a5" ? "8mm" : "12mm"} !important; min-height: 0 !important; }
-  #invoice-doc { max-width: 100% !important; }
+  html, body { background: #fff !important; margin: 0 !important; }
+  html body > div { background: #fff !important; padding: ${p.size === "a5" ? "7mm" : "10mm"} !important; min-height: 0 !important; }
+  #invoice-doc { width: 100% !important; max-width: 100% !important; margin: 0 auto !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; }
 }`;
 }
 

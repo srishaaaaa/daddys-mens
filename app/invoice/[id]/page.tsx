@@ -113,7 +113,10 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
     <div className="min-h-screen bg-[#F7F7F7] text-black font-sans py-8 px-4 flex flex-col items-center">
       <style>{`
         @media print {
-          body { background-color: #F7F7F7 !important; color: black !important; margin: 0 !important; }
+          /* On paper there is no card: the invoice is the page itself, centred, with even margins. */
+          html, body { background: #fff !important; color: black !important; margin: 0 !important; padding: 0 !important; }
+          body > div { background: #fff !important; padding: 0 !important; min-height: 0 !important; }
+          #invoice-doc { border: 0 !important; border-radius: 0 !important; box-shadow: none !important; margin: 0 auto !important; }
           * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
         }
       `}</style>
