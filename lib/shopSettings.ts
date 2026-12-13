@@ -145,3 +145,12 @@ export async function saveShopSettings(raw: Partial<ShopSettings>): Promise<Shop
   }
   return s;
 }
+
+/** Turns membership / loyalty on or off and sets which one wins for a customer who has both. Touches nothing else. */
+export async function savePrograms(mode: ProgramMode, priority: ProgramPriority): Promise<{ mode: ProgramMode; priority: ProgramPriority }> {
+  const m = cleanMode(mode);
+  const pr = cleanPriority(priority);
+  const { error } = await sb.from("shop_settings").upsert({ id: "default", program_mode: m, program_priority: pr }, { onConflict: "id" });
+  if (error) throw new Error("Could not save the programme setting. Has migration 0018_programmes.sql been run?");
+  return { mode: m, priority: pr };
+}
