@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { BellRing, CheckCircle2, Eye, EyeOff, IdCard, KeyRound, Layers, Printer, Receipt, Loader2, QrCode, Save, Store, Volume2 } from "lucide-react";
+import { BellRing, CheckCircle2, Eye, EyeOff, IdCard, KeyRound, Layers, Receipt, Loader2, QrCode, Save, Store, Volume2 } from "lucide-react";
 import { ALARM_EVENT, playAlarm, type AlarmCfg } from "./StockAlarm";
 import { MEMBER_SETTINGS_EVENT } from "./FeeAlerts";
 import { getMembershipSettingsAction, saveMembershipSettingsAction } from "@/app/pos/membership-actions";
@@ -9,7 +9,6 @@ import type { MemberSettings } from "@/lib/membershipTypes";
 import { UpiQrCard } from "@/app/_components/UpiQrCard";
 import { changePasscodeAction, getShopSettingsAction, saveProgramsAction, saveShopSettingsAction } from "@/app/pos/settings-actions";
 import { unwrap } from "@/lib/actionResult";
-import { SIZES, loadPrefs, savePrefs, type PrintPrefs, type PrinterType } from "@/lib/printMode";
 
 // These report problems as results; unwrap turns them back into errors that carry the real message.
 const saveShopSettings = (...a: Parameters<typeof saveShopSettingsAction>) => unwrap(saveShopSettingsAction(...a));
@@ -293,7 +292,6 @@ export default function SettingsPanel() {
                 )}
               </section>
               <PasscodeCard />
-            <PrinterCard />
           </Masonry>
         )}
       </div>
@@ -471,49 +469,6 @@ function ProgramsCard({ initial }: { initial: Programs }) {
 
 /** Two columns on wide screens; each card is placed in the shorter column (CSS grid rows sized from each
    card's measured height), so the columns end level. Cards never re-mount, so typed values are kept. */
-/* The paper this device prints on. Same choice the Print Settings pop-up remembers; saved on this device only. */
-function PrinterCard() {
-  const [p, setP] = useState<PrintPrefs>(() => (typeof window === "undefined" ? { type: "thermal", size: "80" } : loadPrefs()));
-  const [done, setDone] = useState(false);
-  const set = (next: PrintPrefs) => {
-    setP(next);
-    savePrefs(next);
-    setDone(true);
-    setTimeout(() => setDone(false), 1800);
-  };
-  const setType = (type: PrinterType) =>
-    p.type !== type && set({ type, size: SIZES[type].some((x) => x.key === p.size) ? p.size : SIZES[type][type === "thermal" ? 1 : 0].key });
-  const choice = (on: boolean) =>
-    `flex-1 cursor-pointer rounded-lg py-2.5 text-[11px] font-extrabold uppercase tracking-wider transition ${on ? "bg-[#111] text-white shadow-sm" : "text-black hover:bg-black/5"}`;
-  return (
-    <section className={`${cardCls} space-y-5`}>
-      <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
-        <Printer className="h-5 w-5 text-[#C1272D]" /> Printer
-        {done && <span className="ml-auto inline-flex items-center gap-1 text-[12px] font-bold text-emerald-700"><CheckCircle2 className="h-4 w-4" /> Saved</span>}
-      </h3>
-      <p className="-mt-3 text-[12px] text-slate-500">The paper this device prints bills on. The Print Settings pop-up starts with this choice. Saved on this device only.</p>
-      <div>
-        <span className={labelCls}>Printer type</span>
-        <div className="flex rounded-xl border border-black/10 bg-white p-1">
-          <button type="button" onClick={() => setType("thermal")} className={choice(p.type === "thermal")}>Thermal roll</button>
-          <button type="button" onClick={() => setType("sheet")} className={choice(p.type === "sheet")}>Sheet (A4 / A5)</button>
-        </div>
-      </div>
-      <div>
-        <span className={labelCls}>Paper size</span>
-        <div className="flex rounded-xl border border-black/10 bg-white p-1">
-          {SIZES[p.type].map((x) => (
-            <button key={x.key} type="button" onClick={() => set({ ...p, size: x.key })} className={choice(p.size === x.key)}>{x.label}</button>
-          ))}
-        </div>
-      </div>
-      <p className="rounded-xl bg-[#F6F3E9] px-4 py-3 text-[12.5px] text-slate-600">
-        {p.type === "thermal" ? `Bills print as a ${p.size} mm receipt.` : `Bills print as a full ${p.size.toUpperCase()} invoice.`}
-      </p>
-    </section>
-  );
-}
-
 function Masonry({ children }: { children: React.ReactNode[] }) {
   const items = children.filter(Boolean);
   const refs = useRef<(HTMLDivElement | null)[]>([]);
