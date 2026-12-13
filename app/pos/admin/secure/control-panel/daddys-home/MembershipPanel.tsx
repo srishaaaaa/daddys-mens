@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Download, Eye, IdCard, IndianRupee, MessageCircle, Pencil, Plus, Power, Printer, RefreshCw, Settings2, SlidersHorizontal, TrendingUp } from "lucide-react";
+import { AlertTriangle, Download, IdCard, IndianRupee, MessageCircle, Pencil, Plus, Power, Printer, RefreshCw, Settings2, SlidersHorizontal, TrendingUp } from "lucide-react";
 import {
   PAY_METHOD_LABEL, addMonths, billValue, customerStats, daysBetween, feesDue, fmtYmd, monthsLabel, prospects, rank, stateOf, todayIST,
   type Bill, type Eligibility, type Member, type MemberEvent, type MemberMessage, type MemberSettings, type MemberState, type Overview, type PaymentStatus, type Plan, type Source,
@@ -13,6 +13,7 @@ import {
 } from "@/app/pos/membership-actions";
 import { suggestCustomersAction } from "@/app/pos/loyalty-actions";
 import { unwrap } from "@/lib/actionResult";
+import PrintSettingsModal from "@/app/_components/PrintSettingsModal";
 import { Btn, Empty, Modal, Tabs, card, cx, downloadCsv, field, labelCls, rupee, within } from "./loyaltyKit";
 import { ALL_TIME, FilterCard, FilterSelect, FilterText, PeriodBar, rangeFor, type PeriodState } from "./filterBar";
 import MembershipMessages, { exportMessages, useMessageFilters } from "./MembershipMessages";
@@ -76,6 +77,7 @@ const billTime = (iso: string) => {
 
 /** A member's bills: number, date, items, discount, payment and total, with invoice view / print and an Excel export. */
 function PurchaseHistory({ m, rows }: { m: Member; rows: BillRow[] }) {
+  const [printing, setPrinting] = useState<string | null>(null);
   const spent = rows.reduce((n, b) => n + b.total, 0);
   const saved = rows.reduce((n, b) => n + b.discount, 0);
   const itemsText = (b: BillRow) => (b.items ?? []).map((i) => `${i.name} ×${i.qty}`).join(", ");
@@ -109,7 +111,7 @@ function PurchaseHistory({ m, rows }: { m: Member; rows: BillRow[] }) {
                 <th className="px-3 py-2 text-right">Discount</th>
                 <th className="px-3 py-2 text-right">Total</th>
                 <th className="px-3 py-2">Paid by</th>
-                <th className="px-3 py-2 text-right">Invoice</th>
+                <th className="px-3 py-2 text-right">Print</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-black/5">
@@ -123,8 +125,7 @@ function PurchaseHistory({ m, rows }: { m: Member; rows: BillRow[] }) {
                   <td className="px-3 py-2 text-slate-600">{b.payment ?? "—"}</td>
                   <td className="px-3 py-2">
                     <span className="flex justify-end gap-1">
-                      <a href={`/invoice/${encodeURIComponent(b.id)}`} target="_blank" rel="noopener noreferrer" title="View invoice" aria-label={`View invoice ${b.id}`} className="grid h-8 w-8 place-items-center rounded-lg border border-black/10 bg-white text-slate-700 hover:bg-slate-50"><Eye className="h-4 w-4" /></a>
-                      <a href={`/invoice/${encodeURIComponent(b.id)}?print=true`} target="_blank" rel="noopener noreferrer" title="Print invoice" aria-label={`Print invoice ${b.id}`} className="grid h-8 w-8 place-items-center rounded-lg border border-black/10 bg-white text-slate-700 hover:bg-slate-50"><Printer className="h-4 w-4" /></a>
+                      <button type="button" onClick={() => setPrinting(b.id)} title="Print invoice" aria-label={`Print invoice ${b.id}`} className="grid h-8 w-8 place-items-center rounded-lg border border-black/10 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer"><Printer className="h-4 w-4" /></button>
                     </span>
                   </td>
                 </tr>
@@ -132,6 +133,15 @@ function PurchaseHistory({ m, rows }: { m: Member; rows: BillRow[] }) {
             </tbody>
           </table>
         </div>
+      )}
+      {printing && (
+        <PrintSettingsModal
+          onCancel={() => setPrinting(null)}
+          onPrint={(p) => {
+            window.open(`/invoice/${encodeURIComponent(printing)}?print=true&type=${p.type}&size=${p.size}`, "_blank");
+            setPrinting(null);
+          }}
+        />
       )}
     </section>
   );

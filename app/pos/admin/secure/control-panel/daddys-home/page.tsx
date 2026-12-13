@@ -2648,11 +2648,11 @@ export default function POSBilling() {
                     disabled={role !== "admin" || programBusy}
                     onClick={() => setProgram(label === "Membership" ? !on : membershipOn, label === "Loyalty" ? !on : loyaltyOn, programs.priority)}
                     title={role === "admin" ? `Tap to turn ${label.toLowerCase()} ${on ? "off" : "on"}` : "Only the admin can change this"}
-                    className={`flex items-center gap-2 rounded-full border py-1 pl-3 pr-1 text-[10px] font-black uppercase tracking-wider transition enabled:cursor-pointer disabled:cursor-default ${on ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-black/10 bg-slate-100 text-slate-500"} ${programBusy ? "opacity-60" : ""}`}
+                    className={`flex items-center gap-2.5 rounded-full border py-1.5 pl-4 pr-1.5 text-[12px] font-black uppercase tracking-wider transition enabled:cursor-pointer disabled:cursor-default ${on ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-black/10 bg-slate-100 text-slate-500"} ${programBusy ? "opacity-60" : ""}`}
                   >
                     {label} {on ? "on" : "off"}
-                    <span className={`relative h-4 w-7 rounded-full transition-colors ${on ? "bg-emerald-500" : "bg-slate-300"}`}>
-                      <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${on ? "left-[14px]" : "left-0.5"}`} />
+                    <span className={`relative h-6 w-11 rounded-full transition-colors ${on ? "bg-emerald-500" : "bg-slate-300"}`}>
+                      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} />
                     </span>
                   </button>
                 ))}
@@ -2662,7 +2662,7 @@ export default function POSBilling() {
                     disabled={role !== "admin" || programBusy}
                     onClick={() => setProgram(true, true, programs.priority === "membership" ? "loyalty" : "membership")}
                     title={role === "admin" ? "A customer gets only one programme on a bill. Tap to switch which one comes first." : "A customer gets only one programme on a bill"}
-                    className="rounded-full border border-black/10 bg-white px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-600 transition enabled:cursor-pointer enabled:hover:bg-slate-50"
+                    className="rounded-full border border-black/10 bg-white px-4 py-2 text-[11.5px] font-bold uppercase tracking-wider text-slate-600 transition enabled:cursor-pointer enabled:hover:bg-slate-50"
                   >
                     1 per customer · {programs.priority} first{role === "admin" && " ⇄"}
                   </button>
