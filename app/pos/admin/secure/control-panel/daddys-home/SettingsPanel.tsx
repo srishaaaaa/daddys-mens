@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { BellRing, CheckCircle2, Eye, EyeOff, IdCard, KeyRound, Layers, Receipt, Loader2, QrCode, Save, Store, Volume2 } from "lucide-react";
 import { ALARM_EVENT, playAlarm, type AlarmCfg } from "./StockAlarm";
 import { MEMBER_SETTINGS_EVENT } from "./FeeAlerts";
@@ -180,9 +180,8 @@ export default function SettingsPanel() {
             <div className="h-[420px] rounded-3xl border border-black/10 bg-white" />
           </div>
         ) : (
-          // CSS columns: the cards flow down two balanced columns, so neither side leaves an empty gap.
-          <div className="gap-6 lg:columns-2 [&>div>*]:mb-6 [&>div>*]:break-inside-avoid">
-            <div className="contents">
+          // Masonry: each card goes into whichever column is shorter, so neither side is left with a gap.
+          <Masonry>
               <section className={`${cardCls} space-y-5`}>
                 <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
                   <Store className="h-5 w-5 text-[#C1272D]" /> Shop details
@@ -196,7 +195,33 @@ export default function SettingsPanel() {
                 </div>
                 {input("Address", <input className={field} value={f.address} maxLength={200} onChange={(e) => setF({ ...f, address: e.target.value })} />)}
               </section>
-
+              {settingsCache && <ProgramsCard key={`${settingsCache.programMode}-${settingsCache.programPriority}`} initial={{ mode: settingsCache.programMode ?? "both", priority: settingsCache.programPriority ?? "membership" }} />}
+              <section className={`${cardCls} space-y-5`}>
+                <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
+                  <QrCode className="h-5 w-5 text-[#C1272D]" /> UPI payments
+                </h3>
+                {input("UPI ID", <input className={field} value={f.upiId} placeholder="e.g. 9876543210@okaxis" autoComplete="off" onChange={(e) => setF({ ...f, upiId: e.target.value })} />,
+                  "Where customers' payments arrive. Leave empty to switch UPI QR and payment links off.")}
+                {input("Payee name", <input className={field} value={f.upiName} placeholder={`Shown to the customer, e.g. ${shop}`} maxLength={40} onChange={(e) => setF({ ...f, upiName: e.target.value })} />)}
+                <div className="grid gap-5 sm:grid-cols-2">
+                  {input("GPay number (optional)", <input className={field} inputMode="numeric" value={f.upiPhone} maxLength={10} placeholder="10-digit mobile" onChange={(e) => setF({ ...f, upiPhone: e.target.value.replace(/\D/g, "").slice(0, 10) })} />)}
+                  {input("QR renews every (minutes)", <input className={field} type="number" min={1} max={60} value={f.upiQrMinutes} onChange={(e) => setF({ ...f, upiQrMinutes: e.target.value })} />)}
+                </div>
+                <div className="border-t border-black/10 pt-5">
+                  <p className="text-[12.5px] font-bold text-slate-800">Preview</p>
+                  <p className="mt-0.5 text-[12px] text-slate-500">How the counter QR will look at billing (a test amount of ₹100).</p>
+                  {upiReady ? (
+                    <UpiQrCard
+                      upi={{ id: f.upiId.trim(), name: f.upiName.trim() || shop, minutes: Number(f.upiQrMinutes) || 5, phone: f.upiPhone }}
+                      amount={100}
+                      shop={shop}
+                      label="Scan to pay"
+                    />
+                  ) : (
+                    <p className="mt-3 rounded-xl bg-[#F6F3E9] px-4 py-6 text-center text-[13px] text-slate-500">Enter a valid UPI ID to see the QR.</p>
+                  )}
+                </div>
+              </section>
               <section className={`${cardCls} space-y-5`}>
                 <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
                   <Receipt className="h-5 w-5 text-[#C1272D]" /> Billing defaults
@@ -231,39 +256,6 @@ export default function SettingsPanel() {
                   </div>
                 )}
               </section>
-
-              <PasscodeCard />
-            </div>
-
-            <div className="contents">
-              {settingsCache && <ProgramsCard key={`${settingsCache.programMode}-${settingsCache.programPriority}`} initial={{ mode: settingsCache.programMode ?? "both", priority: settingsCache.programPriority ?? "membership" }} />}
-              <section className={`${cardCls} space-y-5`}>
-                <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
-                  <QrCode className="h-5 w-5 text-[#C1272D]" /> UPI payments
-                </h3>
-                {input("UPI ID", <input className={field} value={f.upiId} placeholder="e.g. 9876543210@okaxis" autoComplete="off" onChange={(e) => setF({ ...f, upiId: e.target.value })} />,
-                  "Where customers' payments arrive. Leave empty to switch UPI QR and payment links off.")}
-                {input("Payee name", <input className={field} value={f.upiName} placeholder={`Shown to the customer, e.g. ${shop}`} maxLength={40} onChange={(e) => setF({ ...f, upiName: e.target.value })} />)}
-                <div className="grid gap-5 sm:grid-cols-2">
-                  {input("GPay number (optional)", <input className={field} inputMode="numeric" value={f.upiPhone} maxLength={10} placeholder="10-digit mobile" onChange={(e) => setF({ ...f, upiPhone: e.target.value.replace(/\D/g, "").slice(0, 10) })} />)}
-                  {input("QR renews every (minutes)", <input className={field} type="number" min={1} max={60} value={f.upiQrMinutes} onChange={(e) => setF({ ...f, upiQrMinutes: e.target.value })} />)}
-                </div>
-                <div className="border-t border-black/10 pt-5">
-                  <p className="text-[12.5px] font-bold text-slate-800">Preview</p>
-                  <p className="mt-0.5 text-[12px] text-slate-500">How the counter QR will look at billing (a test amount of ₹100).</p>
-                  {upiReady ? (
-                    <UpiQrCard
-                      upi={{ id: f.upiId.trim(), name: f.upiName.trim() || shop, minutes: Number(f.upiQrMinutes) || 5, phone: f.upiPhone }}
-                      amount={100}
-                      shop={shop}
-                      label="Scan to pay"
-                    />
-                  ) : (
-                    <p className="mt-3 rounded-xl bg-[#F6F3E9] px-4 py-6 text-center text-[13px] text-slate-500">Enter a valid UPI ID to see the QR.</p>
-                  )}
-                </div>
-              </section>
-
               <section className={`${cardCls} space-y-5`}>
                 <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
                   <BellRing className="h-5 w-5 text-[#C1272D]" /> Inventory stock alert
@@ -277,7 +269,6 @@ export default function SettingsPanel() {
                   <Volume2 className="h-4 w-4" /> Test sound
                 </button>
               </section>
-
               <section className={`${cardCls} space-y-5`}>
                 <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
                   <IdCard className="h-5 w-5 text-[#C1272D]" /> Membership fee alert
@@ -300,8 +291,8 @@ export default function SettingsPanel() {
                   </>
                 )}
               </section>
-            </div>
-          </div>
+              <PasscodeCard />
+          </Masonry>
         )}
       </div>
     </div>
@@ -473,6 +464,34 @@ function ProgramsCard({ initial }: { initial: Programs }) {
       <p className={`rounded-xl px-4 py-3 text-[12.5px] font-semibold ${p.mode === "off" ? "bg-slate-100 text-slate-600" : "bg-emerald-50 text-emerald-800"}`}>{status}</p>
       {err && <p className="rounded-xl bg-red-50 px-4 py-3 text-[12.5px] font-bold text-red-700">{err}</p>}
     </section>
+  );
+}
+
+/** Two columns on wide screens; each card is placed in the shorter column (CSS grid rows sized from each
+   card's measured height), so the columns end level. Cards never re-mount, so typed values are kept. */
+function Masonry({ children }: { children: React.ReactNode[] }) {
+  const items = children.filter(Boolean);
+  const refs = useRef<(HTMLDivElement | null)[]>([]);
+  const [spans, setSpans] = useState<number[]>([]);
+  useEffect(() => {
+    const ROW = 8, GAP = 24;
+    const measure = () => {
+      const next = refs.current.slice(0, items.length).map((el) => Math.ceil(((el?.offsetHeight ?? 0) + GAP) / ROW));
+      setSpans((cur) => (cur.length === next.length && cur.every((v, i) => v === next[i]) ? cur : next));
+    };
+    const ro = new ResizeObserver(measure);
+    refs.current.slice(0, items.length).forEach((el) => el && ro.observe(el));
+    measure();
+    return () => ro.disconnect();
+  }, [items.length]);
+  return (
+    <div className="space-y-6 lg:grid lg:grid-flow-row-dense lg:auto-rows-[8px] lg:grid-cols-2 lg:gap-x-6 lg:space-y-0">
+      {items.map((child, i) => (
+        <div key={i} style={spans[i] ? { gridRowEnd: `span ${spans[i]}` } : undefined}>
+          <div ref={(el) => { refs.current[i] = el; }}>{child}</div>
+        </div>
+      ))}
+    </div>
   );
 }
 
