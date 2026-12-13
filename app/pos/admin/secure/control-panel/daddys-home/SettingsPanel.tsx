@@ -180,9 +180,9 @@ export default function SettingsPanel() {
             <div className="h-[420px] rounded-3xl border border-black/10 bg-white" />
           </div>
         ) : (
-          <div className="grid items-start gap-6 lg:grid-cols-2">
-            {/* Left column */}
-            <div className="space-y-6">
+          // CSS columns: the cards flow down two balanced columns, so neither side leaves an empty gap.
+          <div className="gap-6 lg:columns-2 [&>div>*]:mb-6 [&>div>*]:break-inside-avoid">
+            <div className="contents">
               <section className={`${cardCls} space-y-5`}>
                 <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
                   <Store className="h-5 w-5 text-[#C1272D]" /> Shop details
@@ -235,8 +235,7 @@ export default function SettingsPanel() {
               <PasscodeCard />
             </div>
 
-            {/* Right column */}
-            <div className="space-y-6">
+            <div className="contents">
               {settingsCache && <ProgramsCard key={`${settingsCache.programMode}-${settingsCache.programPriority}`} initial={{ mode: settingsCache.programMode ?? "both", priority: settingsCache.programPriority ?? "membership" }} />}
               <section className={`${cardCls} space-y-5`}>
                 <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">

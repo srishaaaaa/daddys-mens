@@ -170,9 +170,9 @@ function Dashboard({ s, onOpen }: { s: Shared; onOpen: (t: Tab) => void }) {
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="grid gap-4 lg:grid-cols-2">
         <section className={cx(card, "p-5")}>
-          <h3 className="mb-4 text-[15px] font-bold">Points, last 6 months</h3>
+          <div className="mb-4 flex items-center justify-between gap-3"><h3 className="text-[15px] font-bold">Points, last 6 months</h3><span className="flex gap-3 text-[11px] font-semibold text-slate-500"><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-emerald-500" />Earned</span><span className="flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-amber-500" />Redeemed</span></span></div>
           {d.months.length === 0 ? (
             <p className="py-16 text-center text-[13px] text-slate-500">Points will appear here after the first loyalty bill.</p>
           ) : (
@@ -189,12 +189,17 @@ function Dashboard({ s, onOpen }: { s: Shared; onOpen: (t: Tab) => void }) {
             </div>
           )}
         </section>
-        <section className={cx(card, "p-5")}>
+        <section className={cx(card, "flex flex-col p-5")}>
           <h3 className="mb-3 text-[15px] font-bold">What needs doing</h3>
           <ul className="space-y-2 text-[13px] text-slate-600">
             <li>{unlocked ? <button onClick={() => onOpen("records")} className="font-semibold text-[#C1272D] underline cursor-pointer">{unlocked} unlocked gift{unlocked === 1 ? "" : "s"} waiting</button> : "✓ No unlocked gifts waiting"}</li>
             <li>✓ No points about to expire</li>
           </ul>
+          <div className="mt-4 grid grid-cols-3 gap-2">
+            {([["Loyalty customers", d.customers.length.toLocaleString("en-IN")], ["Gifts unlocked", unlocked.toLocaleString("en-IN")], ["Gifts given", d.vouchers.filter((v) => v.status === "used").length.toLocaleString("en-IN")]] as const).map(([k, v]) => (
+              <div key={k} className="rounded-xl border border-black/10 bg-[#FDFCF7] px-3 py-3"><p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500">{k}</p><p className="mt-1 text-[20px] font-black text-black">{v}</p></div>
+            ))}
+          </div>
           <p className="mt-4 rounded-xl bg-[#F6F3E9] px-3 py-3 text-[12.5px] text-slate-600">
             Customers hold <b>{d.totals.outstanding.toLocaleString("en-IN")}</b> points, worth <b>{rupee(d.totals.outstanding * d.config.redeem.pointValue)}</b> if all were used.
           </p>
@@ -204,13 +209,13 @@ function Dashboard({ s, onOpen }: { s: Shared; onOpen: (t: Tab) => void }) {
         <section className={cx(card, "p-5")}>
           <h3 className="mb-3 text-[15px] font-bold">Top customers by points</h3>
           {byPoints.length === 0 ? <p className="py-6 text-center text-[13px] text-slate-500">Nobody yet.</p> : (
-            <ol className="space-y-2">{byPoints.map((c) => <li key={c.id} className="flex justify-between text-[13px]"><span className="font-semibold">{c.name || c.phone}</span><b>{c.available}</b></li>)}</ol>
+            <ol className="divide-y divide-black/5">{byPoints.map((c, i) => <li key={c.id} className="flex items-center gap-3 py-2 text-[13px]"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#F6F3E9] text-[11px] font-black text-slate-600">{i + 1}</span><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{c.name || c.phone}</span>{c.name && <span className="block text-[11px] text-slate-500">{c.phone}</span>}</span><b>{c.available.toLocaleString("en-IN")} pts</b></li>)}</ol>
           )}
         </section>
         <section className={cx(card, "p-5")}>
           <h3 className="mb-3 text-[15px] font-bold">Top customers by spending</h3>
           {bySpend.length === 0 ? <p className="py-6 text-center text-[13px] text-slate-500">Nobody yet.</p> : (
-            <ol className="space-y-2">{bySpend.map((c) => <li key={c.id} className="flex justify-between text-[13px]"><span className="font-semibold">{c.name || c.phone}</span><b>{rupee(d.spend[c.id] ?? 0)}</b></li>)}</ol>
+            <ol className="divide-y divide-black/5">{bySpend.map((c, i) => <li key={c.id} className="flex items-center gap-3 py-2 text-[13px]"><span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#F6F3E9] text-[11px] font-black text-slate-600">{i + 1}</span><span className="min-w-0 flex-1"><span className="block truncate font-semibold">{c.name || c.phone}</span>{c.name && <span className="block text-[11px] text-slate-500">{c.phone}</span>}</span><b>{rupee(d.spend[c.id] ?? 0)}</b></li>)}</ol>
           )}
         </section>
         <section className={cx(card, "p-5")}>
