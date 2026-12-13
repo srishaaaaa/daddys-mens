@@ -1,17 +1,21 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BellRing, CheckCircle2, IdCard, KeyRound, Receipt, Loader2, QrCode, Save, Store, Volume2 } from "lucide-react";
+import { BellRing, CheckCircle2, Eye, EyeOff, IdCard, KeyRound, Layers, Receipt, Loader2, QrCode, Save, Store, Volume2 } from "lucide-react";
 import { ALARM_EVENT, playAlarm, type AlarmCfg } from "./StockAlarm";
 import { MEMBER_SETTINGS_EVENT } from "./FeeAlerts";
 import { getMembershipSettingsAction, saveMembershipSettingsAction } from "@/app/pos/membership-actions";
 import type { MemberSettings } from "@/lib/membershipTypes";
 import { UpiQrCard } from "@/app/_components/UpiQrCard";
-import { changePasscodeAction, getShopSettingsAction, saveShopSettingsAction } from "@/app/pos/settings-actions";
+import { changePasscodeAction, getShopSettingsAction, saveProgramsAction, saveShopSettingsAction } from "@/app/pos/settings-actions";
 import { unwrap } from "@/lib/actionResult";
 
 // These report problems as results; unwrap turns them back into errors that carry the real message.
 const saveShopSettings = (...a: Parameters<typeof saveShopSettingsAction>) => unwrap(saveShopSettingsAction(...a));
+
+/** Sent when membership / loyalty are switched on or off, so the billing screen follows straight away. */
+export const PROGRAMS_EVENT = "pos:programs";
+export type Programs = { mode: "off" | "membership" | "loyalty" | "both"; priority: "membership" | "loyalty" };
 
 
 type Form = {
@@ -29,7 +33,7 @@ const cardCls = "rounded-3xl border border-black/10 bg-white p-5 shadow-sm sm:p-
 
 /* Shop settings: shop details shown to customers, the UPI details for the counter QR and WhatsApp payment
    link, the website address that links point at, and the admin / staff passcodes. */
-type SettingsData = { shopName: string; tagline: string; phone: string; email: string; address: string; upiId: string; upiName: string; upiPhone: string; upiQrMinutes: number; publicUrl: string; defaultGst: boolean; gstRate: number; gstInclusive: boolean; stockAlarm?: boolean; stockAlarmSound?: boolean };
+type SettingsData = { programMode?: Programs["mode"]; programPriority?: Programs["priority"]; shopName: string; tagline: string; phone: string; email: string; address: string; upiId: string; upiName: string; upiPhone: string; upiQrMinutes: number; publicUrl: string; defaultGst: boolean; gstRate: number; gstInclusive: boolean; stockAlarm?: boolean; stockAlarmSound?: boolean };
 const toForm = (s: SettingsData): Form => ({
   shopName: s.shopName, tagline: s.tagline, phone: s.phone, email: s.email, address: s.address,
   upiId: s.upiId, upiName: s.upiName, upiPhone: s.upiPhone, upiQrMinutes: String(s.upiQrMinutes), publicUrl: s.publicUrl,
@@ -233,6 +237,7 @@ export default function SettingsPanel() {
 
             {/* Right column */}
             <div className="space-y-6">
+              {settingsCache && <ProgramsCard key={`${settingsCache.programMode}-${settingsCache.programPriority}`} initial={{ mode: settingsCache.programMode ?? "both", priority: settingsCache.programPriority ?? "membership" }} />}
               <section className={`${cardCls} space-y-5`}>
                 <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
                   <QrCode className="h-5 w-5 text-[#C1272D]" /> UPI payments
@@ -305,6 +310,25 @@ export default function SettingsPanel() {
 }
 
 /* Admin and staff passcodes. Changing either needs the current admin passcode again. */
+/** A passcode box with an eye button to show or hide what was typed. */
+function SecretInput({ className, ...rest }: React.InputHTMLAttributes<HTMLInputElement>) {
+  const [show, setShow] = useState(false);
+  return (
+    <span className="relative block">
+      <input {...rest} type={show ? "text" : "password"} className={`${className ?? ""} pr-12`} />
+      <button
+        type="button"
+        onClick={() => setShow((v) => !v)}
+        aria-label={show ? "Hide passcode" : "Show passcode"}
+        title={show ? "Hide" : "Show"}
+        className="absolute right-2 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-lg text-slate-500 hover:bg-black/5 hover:text-slate-900 cursor-pointer"
+      >
+        {show ? <EyeOff className="h-[18px] w-[18px]" /> : <Eye className="h-[18px] w-[18px]" />}
+      </button>
+    </span>
+  );
+}
+
 function PasscodeCard() {
   const [role, setRole] = useState<"admin" | "staff">("staff");
   const [current, setCurrent] = useState("");
@@ -364,17 +388,17 @@ function PasscodeCard() {
       </div>
       <label className="block">
         <span className={labelCls}>Current admin passcode *</span>
-        <input className={field} type="password" value={current} autoComplete="current-password" onChange={(e) => setCurrent(e.target.value)} />
+        <SecretInput className={field} value={current} autoComplete="current-password" onChange={(e) => setCurrent(e.target.value)} />
       </label>
       <div className="grid gap-5 sm:grid-cols-2">
         <label className="block">
           <span className={labelCls}>New {role} passcode *</span>
-          <input className={field} type="password" value={next} minLength={4} maxLength={40} autoComplete="new-password" onChange={(e) => setNext(e.target.value.replace(/\s/g, ""))} />
+          <SecretInput className={field} value={next} minLength={4} maxLength={40} autoComplete="new-password" onChange={(e) => setNext(e.target.value.replace(/\s/g, ""))} />
           <span className="mt-1 block text-[11.5px] text-slate-500">At least 4 characters, no spaces.</span>
         </label>
         <label className="block">
           <span className={labelCls}>Type it again *</span>
-          <input className={`${field} ${mismatch ? "ring-4 ring-red-200" : ""}`} type="password" value={again} autoComplete="new-password" onChange={(e) => setAgain(e.target.value.replace(/\s/g, ""))} />
+          <SecretInput className={`${field} ${mismatch ? "ring-4 ring-red-200" : ""}`} value={again} autoComplete="new-password" onChange={(e) => setAgain(e.target.value.replace(/\s/g, ""))} />
           {mismatch && <span className="mt-1 block text-[11.5px] font-semibold text-red-600">Doesn&apos;t match yet.</span>}
         </label>
       </div>
@@ -390,6 +414,66 @@ function PasscodeCard() {
         {busy ? "Changing…" : `Change ${role} passcode`}
       </button>
     </form>
+  );
+}
+
+/* Membership and loyalty: each can be on or off. With both on, a customer gets only one of them on a bill —
+   the one chosen to come first. Saved as soon as it is tapped. */
+function ProgramsCard({ initial }: { initial: Programs }) {
+  const [p, setP] = useState<Programs>(initial);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const mem = p.mode === "membership" || p.mode === "both";
+  const loy = p.mode === "loyalty" || p.mode === "both";
+  const apply = async (m: boolean, l: boolean, priority: Programs["priority"]) => {
+    const next: Programs = { mode: m && l ? "both" : m ? "membership" : l ? "loyalty" : "off", priority };
+    const before = p;
+    setP(next);
+    setBusy(true);
+    setErr(null);
+    try {
+      const saved = await unwrap(saveProgramsAction(next.mode, next.priority));
+      setP(saved);
+      if (settingsCache) settingsCache = { ...settingsCache, programMode: saved.mode, programPriority: saved.priority };
+      window.dispatchEvent(new CustomEvent<Programs>(PROGRAMS_EVENT, { detail: saved }));
+    } catch (e) {
+      setP(before);
+      setErr(e instanceof Error ? e.message : "Could not save.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const status = p.mode === "off" ? "Both are off — bills get no member discount and no loyalty points."
+    : p.mode === "membership" ? "Only membership runs. Loyalty points are not earned or used."
+    : p.mode === "loyalty" ? "Only loyalty runs. Member discounts are not given."
+    : `Both run, one per customer: a customer who has both gets ${p.priority === "membership" ? "the member discount (no loyalty points)" : "loyalty points (no member discount)"}.`;
+  return (
+    <section className={`${cardCls} space-y-4`}>
+      <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
+        <Layers className="h-5 w-5 text-[#C1272D]" /> Membership &amp; loyalty
+        {busy && <Loader2 className="h-4 w-4 animate-spin text-slate-400" />}
+      </h3>
+      <p className="-mt-2 text-[12px] text-slate-500">Switch each programme on or off. Changes save straight away and show on the billing screen.</p>
+      <Toggle on={mem} disabled={busy} onChange={(v) => apply(v, loy, p.priority)} title="Membership"
+        hint="Paid plans with a member discount on every bill." />
+      <Toggle on={loy} disabled={busy} onChange={(v) => apply(mem, v, p.priority)} title="Loyalty"
+        hint="Customers earn points and unlock rewards." />
+      {p.mode === "both" && (
+        <div>
+          <span className={labelCls}>A customer who has both gets</span>
+          <div className="flex rounded-xl border border-black/10 bg-white p-1">
+            {(["membership", "loyalty"] as const).map((k) => (
+              <button key={k} type="button" disabled={busy} onClick={() => apply(true, true, k)}
+                className={`flex-1 cursor-pointer rounded-lg py-2.5 text-[11px] font-extrabold uppercase tracking-wider transition ${p.priority === k ? "bg-[#111] text-white shadow-sm" : "text-black hover:bg-black/5"}`}>
+                {k === "membership" ? "Membership only" : "Loyalty only"}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <p className={`rounded-xl px-4 py-3 text-[12.5px] font-semibold ${p.mode === "off" ? "bg-slate-100 text-slate-600" : "bg-emerald-50 text-emerald-800"}`}>{status}</p>
+      {err && <p className="rounded-xl bg-red-50 px-4 py-3 text-[12.5px] font-bold text-red-700">{err}</p>}
+    </section>
   );
 }
 

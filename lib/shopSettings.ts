@@ -127,6 +127,12 @@ export function cleanSettings(raw: Partial<ShopSettings>): ShopSettings {
 
 export async function saveShopSettings(raw: Partial<ShopSettings>): Promise<ShopSettings> {
   const s = cleanSettings(raw);
+  // The programme switches are saved on their own (savePrograms); a form that doesn't send them keeps what's stored.
+  if (raw.programMode === undefined || raw.programPriority === undefined) {
+    const { data } = await sb.from("shop_settings").select("program_mode, program_priority").eq("id", "default").maybeSingle();
+    if (raw.programMode === undefined) s.programMode = cleanMode(data?.program_mode);
+    if (raw.programPriority === undefined) s.programPriority = cleanPriority(data?.program_priority);
+  }
   const { error } = await sb.from("shop_settings").upsert({
     id: "default", upi_id: s.upiId, upi_name: s.upiName, upi_phone: s.upiPhone,
     upi_qr_minutes: s.upiQrMinutes, public_url: s.publicUrl,

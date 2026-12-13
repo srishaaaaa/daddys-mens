@@ -69,6 +69,7 @@ export default function MembershipAnalytics({ data, allBills, salesBills, range,
       renewalsAll: renewals.length, upgradesAll: upgrades.length,
       breakdown, memberSales: sum(memberSales), memberAvg: memberSales.length ? sum(memberSales) / memberSales.length : 0,
       memberBillCount: memberSales.length,
+      memberMax: memberSales.reduce((t, b) => Math.max(t, b.total), 0),
       discountBills: discountBills.length, discountTotal, pros, eligible: eligible.length, viaBilling, conversion,
       fees: events.filter((e) => e.status === "paid" && inPeriod(e.at)).reduce((t, e) => t + e.amount, 0),
       pendingFees: joined.filter((x) => x.paymentStatus === "pending").length,
@@ -115,9 +116,8 @@ export default function MembershipAnalytics({ data, allBills, salesBills, range,
         <div className="grid grid-cols-2 gap-4 lg:col-span-2">
           <Card label="Member discounts given" value={inr(m.discountTotal)} tone="green" sub={`${m.discountBills} bill${m.discountBills === 1 ? "" : "s"} · ${per}`} />
           <Card label="Sales from members" value={inr(m.memberSales)} sub={`${m.memberBillCount} bill${m.memberBillCount === 1 ? "" : "s"} · ${per}`} />
-          <div className="col-span-2 grid">
-            <Card label="Avg bill · members" value={inr(m.memberAvg)} tone="green" sub={`per member bill · ${per}`} />
-          </div>
+          <Card label="Avg bill · members" value={inr(m.memberAvg)} tone="green" sub={`per member bill · ${per}`} />
+          <Card label="Biggest member bill" value={inr(m.memberMax)} sub={`single bill · ${per}`} />
         </div>
       </div>
 

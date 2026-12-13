@@ -60,7 +60,7 @@ import { EMPTY_OVERVIEW, eligibleAmount, liveOffer, memberDiscount, stateOf, typ
 import { prefetchInventory } from "./InventoryPanel";
 import { prefetchCoupons } from "./CouponsPanel";
 import { prefetchExpenses } from "./ExpensesPanel";
-import { seedSettings } from "./SettingsPanel";
+import { PROGRAMS_EVENT, seedSettings, type Programs } from "./SettingsPanel";
 import ExpensesPanel from "./ExpensesPanel";
 import { listExpensesAction } from "@/app/pos/expense-actions";
 import SettingsPanel from "./SettingsPanel";
@@ -573,6 +573,12 @@ export default function POSBilling() {
   const [alarmCfg, setAlarmCfg] = useState<AlarmCfg>({ on: false, sound: false });
   // Settings → Programmes: which customer programmes run, and which one wins for a customer who has both.
   const [programs, setPrograms] = useState<{ mode: "off" | "membership" | "loyalty" | "both"; priority: "membership" | "loyalty" }>({ mode: "both", priority: "membership" });
+  // Settings → Membership & loyalty switches: follow them straight away.
+  useEffect(() => {
+    const on = (e: Event) => setPrograms((e as CustomEvent<Programs>).detail);
+    window.addEventListener(PROGRAMS_EVENT, on);
+    return () => window.removeEventListener(PROGRAMS_EVENT, on);
+  }, []);
   useEffect(() => {
     const on = (e: Event) => setMship((d) => ({ ...d, settings: (e as CustomEvent<Overview["settings"]>).detail }));
     window.addEventListener(MEMBER_SETTINGS_EVENT, on);
