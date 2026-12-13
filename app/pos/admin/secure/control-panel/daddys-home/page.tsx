@@ -56,7 +56,7 @@ import StockAlarm, { type AlarmCfg } from "./StockAlarm";
 import { FeeDuePopup, MEMBER_SETTINGS_EVENT } from "./FeeAlerts";
 import { enrollFromBillingAction, attachMemberToOrderAction, markMessageAction } from "@/app/pos/membership-actions";
 import { waLink } from "@/lib/membershipMessages";
-import { EMPTY_OVERVIEW, eligibleAmount, liveOffer, memberDiscount, type MemberMessage, type Overview } from "@/lib/membershipTypes";
+import { EMPTY_OVERVIEW, eligibleAmount, liveOffer, memberDiscount, stateOf, type MemberMessage, type Overview } from "@/lib/membershipTypes";
 import { prefetchInventory } from "./InventoryPanel";
 import { prefetchCoupons } from "./CouponsPanel";
 import { prefetchExpenses } from "./ExpensesPanel";
@@ -82,7 +82,6 @@ import {
   deleteOrderAction,
   listOrdersAction,
   listProductsAction,
-  refundOrderAction,
   orderExistsAction,
   createOrderAction,
   updateProductAction,
@@ -390,12 +389,7 @@ const SearchableItemInput = ({
   );
 };
 
-function OrderBody({ o, onRefund }: { o: CompletedOrder; onRefund?: (amount: number, note: string) => Promise<void> }) {
-  const [refunding, setRefunding] = useState(false);
-  const [rAmt, setRAmt] = useState("");
-  const [rNote, setRNote] = useState("");
-  const [rBusy, setRBusy] = useState(false);
-  const [rErr, setRErr] = useState("");
+function OrderBody({ o }: { o: CompletedOrder }) {
   const offerAmt = o.memberOfferAmount ?? 0;
   const isGst = o.isGst !== undefined ? o.isGst : o.items.some((i) => i.name.startsWith("GST ("));
   const lines = o.items.filter((i) => !i.name.startsWith("GST ("));
@@ -445,49 +439,6 @@ function OrderBody({ o, onRefund }: { o: CompletedOrder; onRefund?: (amount: num
                     <span className="text-[20px] font-black text-black">TOTAL</span>
                     <span className="text-[24px] font-black text-[#C1272D]">{money(o.grandTotal)}</span>
                   </div>
-                  {(o.refundAmount ?? 0) > 0 && (
-                    <div className="mt-3 space-y-1 rounded-xl bg-amber-50 px-4 py-3 text-[13px]">
-                      <div className="flex justify-between"><span className="font-semibold text-amber-900">Refunded{o.refundNote ? ` · ${o.refundNote}` : ""}</span><b className="text-amber-900">−{money(o.refundAmount ?? 0)}</b></div>
-                      <div className="flex justify-between"><span className="text-slate-700">Net received</span><b className="text-black">{money(o.grandTotal - (o.refundAmount ?? 0))}</b></div>
-                    </div>
-                  )}
-                  {onRefund && (o.refundAmount ?? 0) < o.grandTotal && (
-                    <div className="mt-3">
-                      {!refunding ? (
-                        <button type="button" onClick={() => setRefunding(true)} className="cursor-pointer text-[12px] font-bold uppercase tracking-wider text-[#C1272D] underline">Return / refund</button>
-                      ) : (
-                        <form
-                          className="space-y-2 rounded-xl border border-black/10 bg-[#FAF7F2] p-3"
-                          onSubmit={async (e) => {
-                            e.preventDefault();
-                            setRBusy(true);
-                            setRErr("");
-                            try {
-                              await onRefund(Number(rAmt), rNote);
-                              setRefunding(false);
-                              setRAmt("");
-                              setRNote("");
-                            } catch (x) {
-                              setRErr(x instanceof Error ? x.message : "Could not record the refund.");
-                            } finally {
-                              setRBusy(false);
-                            }
-                          }}
-                        >
-                          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-600">Money handed back (up to {money(o.grandTotal - (o.refundAmount ?? 0))})</p>
-                          <div className="flex flex-wrap gap-2">
-                            <input type="number" min={0} step="0.01" placeholder="Amount ₹" value={rAmt} onChange={(e) => setRAmt(e.target.value)} className="h-10 w-32 rounded-lg border border-black/10 bg-white px-3 text-[13px] font-bold outline-none" />
-                            <input type="text" maxLength={120} placeholder="Reason (optional)" value={rNote} onChange={(e) => setRNote(e.target.value)} className="h-10 min-w-0 flex-1 rounded-lg border border-black/10 bg-white px-3 text-[13px] outline-none" />
-                          </div>
-                          {rErr && <p className="text-[12px] font-bold text-red-700">{rErr}</p>}
-                          <div className="flex gap-2">
-                            <button type="submit" disabled={rBusy || !(Number(rAmt) > 0)} className="h-9 cursor-pointer rounded-lg bg-[#C1272D] px-4 text-[12px] font-bold text-white disabled:opacity-50">{rBusy ? "Saving…" : "Record refund"}</button>
-                            <button type="button" onClick={() => setRefunding(false)} className="h-9 cursor-pointer rounded-lg border border-black/10 bg-white px-4 text-[12px] font-bold text-slate-700">Cancel</button>
-                          </div>
-                        </form>
-                      )}
-                    </div>
-                  )}
                 </div>
               </div>
   );
@@ -546,7 +497,7 @@ export default function POSBilling() {
   const [splitCard, setSplitCard] = useState<number | "">("");
 
   // Loyalty: the member for the phone typed in billing, points being used, gifts handed over.
-  const [member, setMember] = useState<(LoyaltyLookup & { products: { id: string; name: string; category: string }[] }) | null>(null);
+  const [loyaltyRaw, setMember] = useState<(LoyaltyLookup & { products: { id: string; name: string; category: string }[] }) | null>(null);
   const [pointsToUse, setPointsToUse] = useState(0);
   // The points are always chosen automatically for the bill; the cashier cannot change them.
   const [claimedVouchers, setClaimedVouchers] = useState<string[]>([]);
@@ -620,6 +571,8 @@ export default function POSBilling() {
   const [mship, setMship] = useState<Overview>(EMPTY_OVERVIEW);
   // Low-stock alarm switches (Settings → Alerts); off until the saved settings arrive.
   const [alarmCfg, setAlarmCfg] = useState<AlarmCfg>({ on: false, sound: false });
+  // Settings → Programmes: which customer programmes run, and which one wins for a customer who has both.
+  const [programs, setPrograms] = useState<{ mode: "off" | "membership" | "loyalty" | "both"; priority: "membership" | "loyalty" }>({ mode: "both", priority: "membership" });
   useEffect(() => {
     const on = (e: Event) => setMship((d) => ({ ...d, settings: (e as CustomEvent<Overview["settings"]>).detail }));
     window.addEventListener(MEMBER_SETTINGS_EVENT, on);
@@ -825,6 +778,7 @@ export default function POSBilling() {
       if (p) {
         setShopProfile({ shopName: p.shopName, phone: p.phone });
         setAlarmCfg({ on: p.stockAlarm !== false, sound: p.stockAlarmSound !== false });
+        setPrograms({ mode: p.programMode ?? "both", priority: p.programPriority ?? "membership" });
         billingDefaults.current = { gst: p.defaultGst, rate: p.gstRate, inclusive: p.gstInclusive };
         if (!defaultsApplied.current) {
           defaultsApplied.current = true; // only the first time, so a bill in progress is never changed
@@ -1100,7 +1054,16 @@ export default function POSBilling() {
     (mshipApplied.fixed !== undefined ? discountType === "fixed" && discountValue === mshipApplied.fixed : discountType === "percent" && discountValue === mshipApplied.pct);
   const memberDiscountOn = slotIsMine && mshipApplied!.phone === customerPhone;
   // The customer's membership, found by their number. Their discount goes on the bill by itself (the cashier can remove it).
-  const currentMember = customerPhone.length === 10 ? mship.members.find((x) => x.phone === customerPhone) : undefined;
+  const membershipOn = programs.mode === "membership" || programs.mode === "both";
+  const loyaltyOn = programs.mode === "loyalty" || programs.mode === "both";
+  const foundMember = membershipOn && customerPhone.length === 10 ? mship.members.find((x) => x.phone === customerPhone) : undefined;
+  // One programme per customer: with both on, a customer who has both gets only the one chosen in Settings.
+  const hasMembership = !!foundMember && stateOf(foundMember) === "active";
+  const hasLoyalty = loyaltyOn && !!loyaltyRaw?.enabled && !!loyaltyRaw.customer;
+  const loyaltyBlocked = !loyaltyOn || (programs.mode === "both" && programs.priority === "membership" && hasMembership);
+  const membershipBlocked = !membershipOn || (programs.mode === "both" && programs.priority === "loyalty" && hasLoyalty);
+  const currentMember = membershipBlocked ? undefined : foundMember;
+  const member = loyaltyBlocked ? (loyaltyRaw ? { ...loyaltyRaw, enabled: false } : null) : loyaltyRaw;
   // Plans can be limited to some categories / products: then the discount is a fixed rupee amount on those items only.
   const catalogCategory = useMemo(() => new Map(catalog.map((c) => [c.name.trim().toLowerCase(), c.category ?? ""])), [catalog]);
   const memberEligible = currentMember
@@ -1116,7 +1079,7 @@ export default function POSBilling() {
     () =>
       orders.map((o) => ({
         id: o.id, name: o.customerName, phone: (o.customerPhone || "").replace(/\D/g, "").slice(-10), subtotal: o.subtotal, discount: o.discount,
-        completed: o.status === "Completed", date: o.date, total: o.grandTotal, refund: o.refundAmount ?? 0,
+        completed: o.status === "Completed", date: o.date, total: o.grandTotal,
       })),
     [orders],
   );
@@ -1845,8 +1808,6 @@ export default function POSBilling() {
     .filter((o) => o.source === "OFFLINE")
     .reduce((acc, o) => acc + o.grandTotal, 0);
 
-  const refundBills = analyticsFilteredOrders.filter((o) => (o.refundAmount ?? 0) > 0);
-  const refundTotal = refundBills.reduce((a, o) => a + (o.refundAmount ?? 0), 0);
 
   // GST invoices vs non-GST bills
   const gstOrdersList = analyticsFilteredOrders.filter(isGstOrder);
@@ -2658,6 +2619,19 @@ export default function POSBilling() {
                   </p>
                 </div>
               </div>
+              <div className="flex flex-wrap items-center justify-end gap-2" title="Change in Settings → Programmes">
+                {([["Membership", membershipOn], ["Loyalty", loyaltyOn]] as const).map(([label, on]) => (
+                  <span key={label} className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10px] font-black uppercase tracking-wider ${on ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-black/10 bg-slate-100 text-slate-500"}`}>
+                    <span className={`h-1.5 w-1.5 rounded-full ${on ? "bg-emerald-500" : "bg-slate-400"}`} />
+                    {label} {on ? "on" : "off"}
+                  </span>
+                ))}
+                {programs.mode === "both" && (
+                  <span className="rounded-full border border-black/10 bg-white px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-600">
+                    1 per customer · {programs.priority} first
+                  </span>
+                )}
+              </div>
             </div>
 
             {/* Grid Layout */}
@@ -2762,6 +2736,7 @@ export default function POSBilling() {
                     </div>
                   </div>
 
+                  {!membershipBlocked && (
                   <MembershipBillingBox
                     phone={customerPhone}
                     name={customerName}
@@ -2794,6 +2769,12 @@ export default function POSBilling() {
                     }}
                     onRegistered={(r) => setMship((d) => applyResult(d, r))}
                   />
+                  )}
+                  {customerPhone.length === 10 && programs.mode === "both" && (membershipBlocked ? hasLoyalty : loyaltyBlocked && hasMembership) && (
+                    <p className="rounded-xl border border-black/10 bg-[#F6F3E9] px-4 py-2.5 text-[12px] font-semibold text-slate-700">
+                      One programme per customer: this customer gets <b>{membershipBlocked ? "Loyalty" : "Membership"}</b> on this bill (Settings → Programmes).
+                    </p>
+                  )}
                 </div>
 
 
@@ -3731,7 +3712,7 @@ export default function POSBilling() {
         {activeTab === "membership" && <MembershipPanel shop={shopProfile.shopName} admin={role === "admin"} data={mship} setData={setMship} bills={billRows} sales={memberSalesAll} categories={catalogCategories} productNames={catalogNames} upi={upiCfg} />}
 
         {role && <StockAlarm cfg={alarmCfg} admin={role === "admin"} onOpenInventory={() => selectTab("inventory")} refreshKey={`${orders.length}:${activeTab}`} />}
-        {role && <FeeDuePopup data={mship} setData={setMship} upi={upiCfg} shop={shopProfile.shopName} onOpenMembership={() => selectTab("membership")} />}
+        {role && membershipOn && <FeeDuePopup data={mship} setData={setMship} upi={upiCfg} shop={shopProfile.shopName} onOpenMembership={() => selectTab("membership")} />}
 
         {role === "admin" && activeTab === "orders" && (
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 pr-2 animate-in fade-in duration-300">
@@ -4514,11 +4495,6 @@ export default function POSBilling() {
                   Split bills are already included in the Cash, GPay / UPI and Card boxes (the Split box shows how much of them came from split payments).
                 </p>
 
-                {refundTotal > 0 && (
-                  <p className="mb-8 text-[11.5px] text-[#4A4038]">
-                    Refunds handed back: <b>₹{inr2(refundTotal)}</b> on {plural(refundBills.length, "bill")} (they are still inside the revenue above; net of refunds it is ₹{inr2(totalRevenueAmount - refundTotal)}).
-                  </p>
-                )}
 
                 {/* Main Charts & Breakdowns */}
                 <div className="flex flex-col lg:grid lg:grid-cols-12 gap-6">
@@ -5423,13 +5399,7 @@ export default function POSBilling() {
                   <X className="h-5 w-5" />
                 </button>
               </div>
-              <OrderBody
-                o={o}
-                onRefund={role === "admin" ? async (amt, note) => {
-                  const r = await unwrap(refundOrderAction(o.id, amt, note));
-                  setOrders((prev) => prev.map((x) => (x.id === o.id ? { ...x, refundAmount: r.refund_amount, refundedAt: r.refunded_at, refundNote: r.refund_note } : x)));
-                } : undefined}
-              />
+              <OrderBody o={o} />
             </div>
           </div>
         );

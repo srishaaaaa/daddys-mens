@@ -4,6 +4,7 @@ import { requireAdmin, requireStaff } from "@/lib/auth";
 import { passcodeMatches, setPasscode, type PasscodeRole } from "@/lib/passcodes";
 import { run } from "@/lib/actionResult";
 import { getShopProfile, getShopSettings, saveShopSettings, type ShopSettings } from "@/lib/shopSettings";
+import { getConfig as getLoyaltyConfig, saveConfig as saveLoyaltyConfig } from "@/lib/loyalty/server";
 
 export async function getShopSettingsAction() {
   await requireAdmin();
@@ -15,8 +16,14 @@ export async function getShopProfileAction() {
   return getShopProfile();
 }
 export async function saveShopSettingsAction(s: Partial<ShopSettings>) {
-  await requireAdmin();
-  return run(() => saveShopSettings(s));
+  const role = await requireAdmin();
+  return run(async () => {
+    const saved = await saveShopSettings(s);
+    const loyaltyOn = saved.programMode === "loyalty" || saved.programMode === "both";
+    const cfg = await getLoyaltyConfig();
+    if (cfg.enabled !== loyaltyOn) await saveLoyaltyConfig(cfg, `Settings → Programmes: ${saved.programMode}`, String(role), loyaltyOn);
+    return saved;
+  });
 }
 
 /** Change the admin or staff passcode. The current admin passcode must be entered again to confirm. */

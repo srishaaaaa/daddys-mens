@@ -103,7 +103,6 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const loyDisc = loyalty?.discount ?? 0;
   const slotDisc = Math.max(0, Math.round((order.discount_amount - loyDisc) * 100) / 100);
   const offerAmt = order.member_offer_amount ?? 0;
-  const refund = order.refund_amount ?? 0;
   const slotLabel = order.member_no ? `Member discount · ${order.member_plan || "Member"}` : "Discount";
   const slotPct = order.discount_type === "PERCENT" && order.discount_value && !offerAmt ? ` (${order.discount_value}%)` : "";
 
@@ -258,12 +257,6 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
               <span className="text-[17px] font-black uppercase tracking-wide text-[#C1272D]">Total</span>
               <span className="font-mono text-[20px] font-black text-[#C1272D]">{money(order.grand_total)}</span>
             </div>
-            {refund > 0 && (
-              <div className="mt-2 space-y-1 text-[13px]">
-                <div className="flex justify-between"><span className="text-slate-700">Refunded{order.refund_note ? ` · ${order.refund_note}` : ""}</span><span className="font-mono font-semibold text-[#C1272D]">− {money(refund)}</span></div>
-                <div className="flex justify-between"><span className="font-semibold text-slate-800">Net received</span><span className="font-mono font-black text-black">{money(order.grand_total - refund)}</span></div>
-              </div>
-            )}
 
             {loyalty && showLoyalty && (
               <div className="mt-6 rounded-xl border border-black/10 bg-slate-50 p-4 text-[12.5px]">
@@ -324,12 +317,6 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
         )}
         <hr />
         <div className="rc-row rc-total"><span>TOTAL</span><span>{money(order.grand_total)}</span></div>
-        {refund > 0 && (
-          <>
-            <div className="rc-row"><span>Refunded</span><span>− {money(refund)}</span></div>
-            <div className="rc-row"><span>Net received</span><span>{money(order.grand_total - refund)}</span></div>
-          </>
-        )}
         <hr />
         <div className="rc-row"><span>Paid via</span><span>{paidVia}</span></div>
         {split && (

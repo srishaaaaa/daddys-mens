@@ -77,9 +77,3 @@ export async function deleteOrderAction(id: string) {
   await db.deleteOrder(id);
   revalidatePath(`/invoice/${id}`);
 }
-
-/** A return or refund on a bill (admin only). */
-export async function refundOrderAction(id: string, amount: number, note: string) {
-  await requireAdmin();
-  return run(() => db.refundOrder(id, amount, note));
-}

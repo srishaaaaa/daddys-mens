@@ -21,6 +21,14 @@ const uid = () => randomBytes(8).toString("hex");
 const codeGen = () => "DH" + randomBytes(4).toString("hex").slice(0, 5).toUpperCase();
 
 /* ---------------------------------------------------------------- settings */
+/** With both programmes on and membership first, a customer with an active membership gets no loyalty points. */
+async function membershipWins(phone: string): Promise<boolean> {
+  const shop = await getShopSettings();
+  if (shop.programMode !== "both" || shop.programPriority !== "membership") return false;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const { data } = await sb.from("memberships").select("status, expires_at").eq("phone", phone).maybeSingle();
+  return !!data && data.status !== "inactive" && (!data.expires_at || data.expires_at >= today);
+}
 export async function getConfig(): Promise<LoyaltyConfig> {
   const { data } = await sb.from("loyalty_settings").select("config").eq("id", "default").maybeSingle();
   return sanitizeConfig(data?.config ?? DEFAULT_CONFIG);
@@ -34,9 +42,12 @@ async function audit(a: { actor: string; action: string; customerId?: string | n
   if (error) console.error("audit failed:", error.message);
 }
 
-export async function saveConfig(raw: unknown, reason: string, actor: string): Promise<LoyaltyConfig> {
+/** Saves the loyalty settings. Whether the programme is on is set only by Settings → Programmes (setEnabled);
+    the Loyalty settings screen can't switch it, so a stale screen never turns it back on or off. */
+export async function saveConfig(raw: unknown, reason: string, actor: string, setEnabled?: boolean): Promise<LoyaltyConfig> {
   const before = await getConfig();
   const next = sanitizeConfig(raw);
+  next.enabled = setEnabled ?? before.enabled;
   const { error } = await sb.from("loyalty_settings").upsert({ id: "default", config: next, updated_at: new Date().toISOString() });
   if (error) throw error;
   await audit({ actor, action: "settings", reason, before, after: next });
@@ -395,6 +406,7 @@ export async function settleOrder(s: SettleInput, actor: string): Promise<{ earn
   const cfg = await getConfig();
   if (!cfg.enabled) return null;
   const phone = last10(s.phone);
+  if (await membershipWins(phone)) return null; // one programme per customer: this customer gets membership
   const { data: row } = await sb.from("loyalty_customers").select("*").eq("phone", phone).maybeSingle();
   if (!row || row.status !== "active") return null;
   let c = mapCustomer(row);

@@ -83,6 +83,8 @@ export type MemberSettings = {
   feeAlerts: boolean;
   /** the fee alert beeps when it pops up */
   feeAlertSound: boolean;
+  /** membership runs (Settings → Programmes); filled in by the overview, not stored here */
+  enabled?: boolean;
   /** a pending fee is due this many days after joining / renewing, unless another date is picked */
   feeDueDays: number;
   /** prepare a WhatsApp fee reminder when a pending fee becomes due */

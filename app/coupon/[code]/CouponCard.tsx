@@ -1,8 +1,9 @@
 "use client";
 
 import { useState } from "react";
-import { Check, Copy, Download } from "lucide-react";
-import { canvasToPdf, drawCouponCanvas } from "@/lib/couponImage";
+import { Check, Copy, Download, Phone } from "lucide-react";
+import { canvasToPdf, couponRules, drawCouponCanvas } from "@/lib/couponImage";
+import { couponSerif } from "@/lib/couponFont";
 
 type PublicCoupon = {
   code: string;
@@ -13,25 +14,21 @@ type PublicCoupon = {
 };
 
 const BANNER = {
-  expired: "This coupon has expired.",
-  exhausted: "This coupon has been fully used.",
-  paused: "This coupon is not active right now.",
+  expired: "This privilege has expired.",
+  exhausted: "This privilege has been fully redeemed.",
+  paused: "This privilege is not active right now.",
 } as const;
-
-const fmtDate = (d: string) => {
-  const [y, m, day] = d.split("-").map(Number);
-  return `${day}/${m}/${y}`;
-};
 
 type Shop = { name: string; tagline: string; phone: string };
 
+const serif = { fontFamily: couponSerif.style.fontFamily };
+const gold = "bg-gradient-to-b from-[#F1DDA8] via-[#D4AF6A] to-[#A97C35] bg-clip-text text-transparent";
+
+/* The coupon a customer opens from WhatsApp: ink, gold and ivory, like the PDF. */
 export default function CouponCard({ coupon: c, customerName, shop }: { coupon: PublicCoupon; customerName: string; shop: Shop }) {
   const [copied, setCopied] = useState(false);
-  const rules = [
-    c.minOrder ? `Valid on purchases of ₹${c.minOrder.toLocaleString("en-IN")} or more` : "No minimum purchase",
-    c.expiresAt ? `Valid till ${fmtDate(c.expiresAt)}` : "No expiry date",
-    "Discount applies to the item value only",
-  ];
+  const [saving, setSaving] = useState(false);
+  const rules = couponRules(c);
 
   const copy = async () => {
     try {
@@ -50,89 +47,119 @@ export default function CouponCard({ coupon: c, customerName, shop }: { coupon: 
 
   // Draws the coupon onto a canvas, wraps it in a one-page PDF and downloads it.
   const savePdf = async () => {
-    const cv = await drawCouponCanvas({ code: c.code, percent: c.percent, minOrder: c.minOrder, expiresAt: c.expiresAt, customerName, shopName: shop.name, tagline: shop.tagline, phone: shop.phone });
-    const url = URL.createObjectURL(canvasToPdf(cv));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `coupon-${c.code}.pdf`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    setSaving(true);
+    try {
+      const cv = await drawCouponCanvas({ code: c.code, percent: c.percent, minOrder: c.minOrder, expiresAt: c.expiresAt, customerName, shopName: shop.name, tagline: shop.tagline, phone: shop.phone, serif: couponSerif.style.fontFamily });
+      const url = URL.createObjectURL(canvasToPdf(cv));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `coupon-${c.code}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const dead = c.status !== "active";
 
   return (
-    <main className="min-h-dvh flex flex-col items-center justify-center px-4 py-3 bg-[radial-gradient(ellipse_at_top,#4A0E12_0%,#220607_55%,#140304_100%)] text-[#F5EFE6]">
-      <div className="w-full max-w-[460px]">
-        <header className="text-center mb-2">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt={shop.name} className="mx-auto h-12 w-12 object-contain mb-2" />
-          <h1 className="text-[22px] font-extrabold tracking-[0.18em] uppercase">{shop.name}</h1>
-          <p className="mt-1 text-[10px] font-semibold tracking-[0.32em] uppercase text-[#D9B26A]">
-            {shop.tagline}
-          </p>
-        </header>
+    <main className={`${couponSerif.variable} flex min-h-dvh items-center justify-center bg-[#0D0A08] bg-[radial-gradient(ellipse_at_top,rgba(201,162,92,.22),transparent_60%)] px-4 py-6 text-[#F3E9D2]`}>
+      <div className="w-full max-w-[440px]">
+        <div className="relative border border-[#C9A25C]/70 p-2">
+          {["-left-[5px] -top-[5px]", "-right-[5px] -top-[5px]", "-left-[5px] -bottom-[5px]", "-right-[5px] -bottom-[5px]"].map((pos) => (
+            <span key={pos} className={`absolute ${pos} h-2.5 w-2.5 rotate-45 bg-[#C9A25C]`} />
+          ))}
+          <div className="border border-[#C9A25C]/25 px-5 pb-5 pt-6">
+            <header className="text-center">
+              <span className="mx-auto grid h-14 w-14 place-items-center overflow-hidden rounded-full bg-white ring-2 ring-[#C9A25C] ring-offset-2 ring-offset-[#0D0A08]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/logo.png" alt={shop.name} className="h-12 w-12 object-contain" />
+              </span>
+              <h1 style={serif} className={`mt-3 text-[28px] font-semibold uppercase leading-none tracking-[0.2em] ${gold}`}>{shop.name}</h1>
+              <p className="mt-2 flex items-center justify-center gap-3 text-[9.5px] font-semibold uppercase tracking-[0.34em] text-[#B9A27A]">
+                <span className="h-px w-8 bg-[#C9A25C]/60" />
+                {shop.tagline}
+                <span className="h-px w-8 bg-[#C9A25C]/60" />
+              </p>
+            </header>
 
-        {customerName && (
-          <p className="text-center text-[13px] font-semibold text-[#F3D8A0] mb-2">Hi {customerName}, this one&apos;s for you!</p>
-        )}
+            <section className={`relative mt-5 rounded-[18px] bg-gradient-to-b from-[#FBF7EE] to-[#F1E8D6] text-[#3A2A1A] shadow-[0_30px_60px_-24px_rgba(0,0,0,.9)] ${dead ? "opacity-75 grayscale-[40%]" : ""}`}>
+              <div className="pointer-events-none absolute inset-2.5 rounded-[12px] border border-[#A97C35]/30" />
+              <div className="px-6 pb-6 pt-7 text-center">
+                <p className="text-[10px] font-bold uppercase tracking-[0.36em] text-[#8A6A2E]">An exclusive privilege</p>
+                <p style={serif} className="mt-1 text-[22px] italic text-[#3A2A1A]">{customerName ? `for ${customerName}` : "reserved for you"}</p>
+                <p style={serif} className={`mt-1 text-[96px] font-semibold leading-[0.95] ${gold}`}>{c.percent}%</p>
+                <p className="mt-1 text-[11px] font-extrabold uppercase tracking-[0.3em] text-[#6E1218]">Off your next purchase</p>
+              </div>
 
-        <section className={`relative rounded-[26px] overflow-hidden border border-[#D9B26A]/50 shadow-[0_30px_60px_-20px_rgba(0,0,0,.7)] ${dead ? "opacity-80" : ""}`}>
-          <div className="bg-gradient-to-br from-[#C1272D] to-[#8E1B20] px-6 pt-4 pb-6 text-center">
-            <p className="text-[11px] font-bold tracking-[0.38em] uppercase text-[#F3D8A0]">A gift for you</p>
-            <p className="mt-1 text-[52px] leading-none font-black text-white">{c.percent}% OFF</p>
-            <p className="mt-1 text-[13px] font-medium text-[#FBE9E9]">on your next purchase</p>
-          </div>
+              <div className="relative">
+                <span className="absolute -left-3.5 -top-3.5 h-7 w-7 rounded-full bg-[#0D0A08]" />
+                <span className="absolute -right-3.5 -top-3.5 h-7 w-7 rounded-full bg-[#0D0A08]" />
+                <div className="mx-6 border-t-2 border-dashed border-[#A97C35]/45" />
+              </div>
 
-          <div className="relative bg-[#FAF7F2] px-6 pt-5 pb-4 text-[#4A4038]">
-            <span className="absolute -top-3 -left-3 h-6 w-6 rounded-full bg-[#2A0709]" />
-            <span className="absolute -top-3 -right-3 h-6 w-6 rounded-full bg-[#2A0709]" />
-            <p className="text-center text-[10px] font-extrabold tracking-[0.3em] uppercase text-[#9B7A3A]">Your coupon code</p>
-            <div className="mt-1.5 rounded-xl border border-[#D9B26A] bg-white py-2.5 text-center font-mono text-[30px] font-bold tracking-[0.18em] text-[#3A0B0E]">
-              {c.code}
-            </div>
-            <div className="mt-3 flex justify-center">
+              <div className="px-6 pb-6 pt-5">
+                <p className="text-center text-[9.5px] font-bold uppercase tracking-[0.34em] text-[#8A6A2E]">Privilege code</p>
+                <button
+                  type="button"
+                  onClick={copy}
+                  title="Tap to copy"
+                  className="group relative mt-2 block w-full border-2 border-[#C9A25C] p-1 cursor-pointer"
+                >
+                  <span className="absolute -left-[5px] top-1/2 h-2 w-2 -translate-y-1/2 rotate-45 bg-[#C9A25C]" />
+                  <span className="absolute -right-[5px] top-1/2 h-2 w-2 -translate-y-1/2 rotate-45 bg-[#C9A25C]" />
+                  <span style={serif} className="block border border-[#A97C35]/40 py-2.5 text-[32px] font-semibold tracking-[0.2em] text-[#1A1410]">
+                    {c.code}
+                  </span>
+                </button>
+                <button
+                  onClick={copy}
+                  className="mx-auto mt-3 flex items-center gap-2 rounded-full bg-[#1A1410] px-5 py-2 text-[11px] font-bold uppercase tracking-[0.2em] text-[#E9D3A0] transition hover:bg-black cursor-pointer"
+                >
+                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copied ? "Copied" : "Copy code"}
+                </button>
+                <ul className="mt-4 space-y-1.5 text-[12.5px] font-medium text-[#5A4A38]">
+                  {rules.map((r) => (
+                    <li key={r} className="flex items-center justify-center gap-2.5">
+                      <span className="h-1.5 w-1.5 rotate-45 bg-[#C9A25C]" />
+                      {r}
+                    </li>
+                  ))}
+                </ul>
+                {dead && (
+                  <p className="mt-4 border border-[#6E1218]/30 bg-[#6E1218]/5 px-3 py-2 text-center text-[12.5px] font-bold text-[#6E1218]">
+                    {BANNER[c.status as keyof typeof BANNER]}
+                  </p>
+                )}
+              </div>
+            </section>
+
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              {shop.phone && (
+                <a
+                  href={`tel:+91${shop.phone}`}
+                  className="flex items-center justify-center gap-2 bg-gradient-to-b from-[#E9D3A0] to-[#B8893E] py-3 text-[11px] font-extrabold uppercase tracking-[0.22em] text-[#1A1410] shadow-[0_10px_30px_-12px_rgba(201,162,92,.7)]"
+                >
+                  <Phone className="h-3.5 w-3.5" /> Call store
+                </a>
+              )}
               <button
-                onClick={copy}
-                className="inline-flex items-center gap-2 rounded-full border border-[#3A0B0E] px-5 py-1.5 text-[13px] font-bold text-[#3A0B0E] hover:bg-[#3A0B0E] hover:text-white transition cursor-pointer"
+                onClick={savePdf}
+                disabled={saving}
+                className={`flex items-center justify-center gap-2 border border-[#C9A25C]/60 py-3 text-[11px] font-bold uppercase tracking-[0.22em] text-[#E9D3A0] transition hover:bg-[#C9A25C]/10 disabled:opacity-50 cursor-pointer ${shop.phone ? "" : "col-span-2"}`}
               >
-                {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                {copied ? "Copied!" : "Copy code"}
+                <Download className="h-3.5 w-3.5" /> {saving ? "Saving…" : "Save PDF"}
               </button>
             </div>
-            <ul className="mt-3 space-y-1 text-[13px] font-medium">
-              {rules.map((r) => (
-                <li key={r} className="flex gap-3">
-                  <span className="text-[#C1272D]">✦</span>
-                  {r}
-                </li>
-              ))}
-            </ul>
-            {dead && (
-              <p className="mt-5 rounded-lg bg-[#C1272D]/10 px-3 py-2 text-center text-[13px] font-bold text-[#8E1B20]">
-                {BANNER[c.status as keyof typeof BANNER]}
-              </p>
-            )}
+            <p className="mt-4 text-center text-[9.5px] font-semibold uppercase tracking-[0.28em] text-[#B9A27A]/80">
+              Present this code at the store or at checkout
+            </p>
           </div>
-        </section>
-
-        {shop.phone && <a
-          href={`tel:+91${shop.phone}`}
-          className="mt-3 block rounded-xl bg-gradient-to-r from-[#D9B26A] to-[#EAD29B] py-3 text-center text-[13px] font-extrabold tracking-[0.25em] uppercase text-[#3A0B0E] shadow-[0_10px_30px_-10px_rgba(217,178,106,.6)]"
-        >
-          Call the store
-        </a>}
-        <button
-          onClick={savePdf}
-          className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/5 py-2.5 text-[14px] font-bold text-white hover:bg-white/10 transition cursor-pointer"
-        >
-          <Download className="w-4 h-4" /> Save coupon as PDF
-        </button>
-        <p className="mt-2 text-center text-[11px] text-[#E7D9C3]/80">
-          Show this code at the store or enter it at checkout.{shop.phone ? ` · ${shop.phone}` : ""}
-        </p>
+        </div>
       </div>
     </main>
   );

@@ -390,18 +390,17 @@ export default function InventoryPanel() {
     }
   };
 
-  // ── CSV export (also used as the "Stock Snapshot") ───────────────────────
+  // ── CSV export ───────────────────────────────────────────────────────────
   const exportInventoryCSV = () => {
     if (catalog.length === 0) {
       alert("No products in inventory to export.");
       return;
     }
     const headers = [
-      "Product ID", "Name", "Type", "Description", "Category", "Price", "Cost Price",
+      "Name", "Type", "Description", "Category", "Price", "Cost Price",
       "Stock", "Low Stock Alert", "Active",
     ];
     const rows = catalog.map((p) => [
-      p.id,
       p.name,
       p.itemType === "SERVICE" ? "SERVICE" : "PRODUCT",
       p.desc || "",
@@ -432,7 +431,8 @@ export default function InventoryPanel() {
 
   return (
     <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 pr-2 animate-in fade-in duration-300">
-      <div className="bg-white border border-black/10 rounded-2xl p-2 mb-6 flex flex-wrap items-center gap-1 w-full sm:w-fit">
+      {/* Same full-width underline tabs as Membership and Loyalty, lined up with the content below */}
+      <div className="mb-6 flex w-full flex-wrap gap-x-6 gap-y-1 border-b border-black/10">
         {(
           [
             { key: "products", label: "Products & Stock", Icon: Boxes },
@@ -442,19 +442,17 @@ export default function InventoryPanel() {
           <button
             key={key}
             onClick={() => setInventoryView(key)}
-            className={`flex-1 sm:flex-none px-4 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-all cursor-pointer ${
-              inventoryView === key
-                ? "bg-[#C1272D] text-white shadow-sm"
-                : "text-[#000000]/70 hover:bg-[#FBEFEF] hover:text-[#000000]"
+            className={`-mb-px flex cursor-pointer items-center gap-2 border-b-2 px-0.5 pb-3 pt-1 text-[12.5px] font-extrabold uppercase tracking-wide transition ${
+              inventoryView === key ? "border-[#C1272D] text-[#C1272D]" : "border-transparent text-slate-600 hover:text-black"
             }`}
           >
-            <Icon className="w-4 h-4" /> {label}
+            <Icon className="h-4 w-4" /> {label}
           </button>
         ))}
       </div>
 
       {inventoryView === "movements" ? (
-        <StockMovementsPanel onExportSnapshot={exportInventoryCSV} />
+        <StockMovementsPanel />
       ) : (
         <>
           <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6">
@@ -494,12 +492,6 @@ export default function InventoryPanel() {
                 className="text-[10px] font-bold text-[#C1272D] bg-white border border-[#C1272D]/40 hover:bg-[#C1272D]/10 px-3 py-2 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Tag className="w-3.5 h-3.5" /> Manage Categories
-              </button>
-              <button
-                onClick={() => openAddCatalog("SERVICE")}
-                className="text-[10px] font-bold text-white bg-[#9B1C21] hover:bg-[#7F1D1D] px-3 py-2 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-              >
-                <Scissors className="w-3.5 h-3.5" /> Add Service
               </button>
               <button
                 onClick={() => openAddCatalog("PRODUCT")}

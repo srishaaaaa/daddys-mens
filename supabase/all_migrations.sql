@@ -583,3 +583,12 @@ alter table shop_settings add column if not exists stock_alarm_sound boolean not
 
 -- The membership fee alert gets its own sound switch (the stock alarm has one in shop_settings). Safe to re-run.
 alter table membership_settings add column if not exists fee_alert_sound boolean not null default true;
+
+-- Which customer programmes run: off, membership only, loyalty only, or both (one per customer, with a priority
+-- for customers who have both). Safe to re-run.
+alter table shop_settings add column if not exists program_mode text not null default 'both';
+alter table shop_settings drop constraint if exists shop_settings_program_mode_check;
+alter table shop_settings add constraint shop_settings_program_mode_check check (program_mode in ('off', 'membership', 'loyalty', 'both'));
+alter table shop_settings add column if not exists program_priority text not null default 'membership';
+alter table shop_settings drop constraint if exists shop_settings_program_priority_check;
+alter table shop_settings add constraint shop_settings_program_priority_check check (program_priority in ('membership', 'loyalty'));

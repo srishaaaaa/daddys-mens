@@ -1,4 +1,4 @@
-/* Draws a coupon onto a canvas (for "Save as image") and wraps it in a PDF (for "Generate & share PDF").
+/* Draws the luxury coupon (ink, gold and ivory) onto a canvas (for "Save as image") and wraps it in a PDF (for "Generate & share PDF").
    Browser only. No libraries: the PDF is one page holding the coupon as a JPEG. */
 
 export type CouponArt = {
@@ -11,6 +11,8 @@ export type CouponArt = {
   shopName?: string;
   tagline?: string;
   phone?: string;
+  /** serif font family for headings (the page passes its loaded web font) */
+  serif?: string;
 };
 const fmtDate = (d: string) => {
   const [y, m, day] = d.split("-").map(Number);
@@ -23,9 +25,14 @@ export const couponRules = (c: Pick<CouponArt, "minOrder" | "expiresAt">) => [
   "Discount applies to the item value only",
 ];
 
+const GOLD = "#C9A25C";
+const INK = "#0D0A08";
+
 export async function drawCouponCanvas(c: CouponArt): Promise<HTMLCanvasElement> {
+  const serif = `${c.serif ? `${c.serif}, ` : ""}Georgia, "Times New Roman", serif`;
+  const sans = `"Helvetica Neue", Arial, sans-serif`;
   try {
-    await document.fonts?.load("700 40px Poppins");
+    await Promise.all([document.fonts?.load(`600 60px ${serif}`), document.fonts?.load(`italic 500 40px ${serif}`)]);
   } catch {}
   const W = 1080;
   const H = 1350;
@@ -33,86 +40,179 @@ export async function drawCouponCanvas(c: CouponArt): Promise<HTMLCanvasElement>
   cv.width = W;
   cv.height = H;
   const g = cv.getContext("2d")!;
-  const font = (w: number, s: number) => `${w} ${s}px Poppins, Arial, sans-serif`;
+  const cx = W / 2;
 
-  const bg = g.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, "#3A0B0E");
-  bg.addColorStop(1, "#1A0405");
-  g.fillStyle = bg;
+  // Letter-spaced text, centred on x.
+  const spaced = (t: string, x: number, y: number, gap: number) => {
+    const chars = [...t];
+    const widths = chars.map((ch) => g.measureText(ch).width);
+    let at = x - (widths.reduce((a, b) => a + b, 0) + gap * (chars.length - 1)) / 2;
+    g.textAlign = "left";
+    chars.forEach((ch, i) => {
+      g.fillText(ch, at, y);
+      at += widths[i] + gap;
+    });
+    g.textAlign = "center";
+    return widths.reduce((a, b) => a + b, 0) + gap * (chars.length - 1);
+  };
+  const goldFill = (y0: number, y1: number) => {
+    const gr = g.createLinearGradient(0, y0, 0, y1);
+    gr.addColorStop(0, "#F1DDA8");
+    gr.addColorStop(0.55, "#D4AF6A");
+    gr.addColorStop(1, "#A97C35");
+    return gr;
+  };
+  const diamond = (x: number, y: number, r: number, fill = GOLD) => {
+    g.beginPath();
+    g.moveTo(x, y - r);
+    g.lineTo(x + r, y);
+    g.lineTo(x, y + r);
+    g.lineTo(x - r, y);
+    g.closePath();
+    g.fillStyle = fill;
+    g.fill();
+  };
+
+  // Background: deep ink with a warm glow from the top.
+  g.fillStyle = INK;
+  g.fillRect(0, 0, W, H);
+  const glow = g.createRadialGradient(cx, -80, 40, cx, -80, 1000);
+  glow.addColorStop(0, "rgba(201,162,92,0.22)");
+  glow.addColorStop(1, "rgba(201,162,92,0)");
+  g.fillStyle = glow;
   g.fillRect(0, 0, W, H);
 
-  // The shop logo above the name (skipped quietly if it can't be loaded).
+  // Double gold frame with diamonds at the corners.
+  g.strokeStyle = GOLD;
+  g.lineWidth = 2;
+  g.strokeRect(34, 34, W - 68, H - 68);
+  g.globalAlpha = 0.45;
+  g.lineWidth = 1;
+  g.strokeRect(48, 48, W - 96, H - 96);
+  g.globalAlpha = 1;
+  for (const [x, y] of [[48, 48], [W - 48, 48], [48, H - 48], [W - 48, H - 48]]) diamond(x, y, 9);
+
+  // Logo in a gold ring (skipped quietly if it can't be loaded).
   try {
     const img = new Image();
     img.src = "/logo.png";
     await img.decode();
     g.save();
     g.beginPath();
-    g.roundRect(W / 2 - 42, 28, 84, 84, 16);
+    g.arc(cx, 128, 46, 0, Math.PI * 2);
     g.clip();
-    g.drawImage(img, W / 2 - 42, 28, 84, 84);
+    g.fillStyle = "#FFFFFF";
+    g.fillRect(cx - 46, 82, 92, 92);
+    g.drawImage(img, cx - 42, 86, 84, 84);
     g.restore();
+    g.beginPath();
+    g.arc(cx, 128, 52, 0, Math.PI * 2);
+    g.strokeStyle = GOLD;
+    g.lineWidth = 2;
+    g.stroke();
   } catch {}
 
   g.textAlign = "center";
-  g.fillStyle = "#F5EFE6";
-  g.font = font(800, 52);
-  g.fillText((c.shopName ?? "Daddy's Home").toUpperCase().slice(0, 28), W / 2, 172);
-  g.fillStyle = "#D9B26A";
-  g.font = font(600, 26);
-  g.fillText((c.tagline ?? "Premium Menswear & Accessories").toUpperCase().slice(0, 44), W / 2, 208);
+  g.textBaseline = "alphabetic";
+  g.font = `600 58px ${serif}`;
+  g.fillStyle = goldFill(190, 240);
+  spaced((c.shopName ?? "Daddy's Home").toUpperCase().slice(0, 24), cx, 238, 10);
+  g.font = `500 19px ${sans}`;
+  g.fillStyle = "#B9A27A";
+  const tw = spaced((c.tagline ?? "Premium Menswear & Accessories").toUpperCase().slice(0, 40), cx, 278, 6);
+  g.strokeStyle = "rgba(201,162,92,0.6)";
+  g.lineWidth = 1;
+  g.beginPath();
+  g.moveTo(cx - tw / 2 - 90, 272);
+  g.lineTo(cx - tw / 2 - 24, 272);
+  g.moveTo(cx + tw / 2 + 24, 272);
+  g.lineTo(cx + tw / 2 + 90, 272);
+  g.stroke();
 
-  const x = 90, y = 250, w = W - 180, h = 900;
+  // The ticket: ivory, with notches and a perforation between the offer and the code.
+  const x = 110, y = 330, w = W - 220, h = 830, cut = y + 440;
   g.save();
   g.beginPath();
-  g.roundRect(x, y, w, h, 44);
+  g.roundRect(x, y, w, h, 26);
   g.clip();
-  g.fillStyle = "#FAF7F2";
+  const ivory = g.createLinearGradient(0, y, 0, y + h);
+  ivory.addColorStop(0, "#FBF7EE");
+  ivory.addColorStop(1, "#F1E8D6");
+  g.fillStyle = ivory;
   g.fillRect(x, y, w, h);
-  const head = g.createLinearGradient(x, y, x + w, y + 380);
-  head.addColorStop(0, "#C1272D");
-  head.addColorStop(1, "#8E1B20");
-  g.fillStyle = head;
-  g.fillRect(x, y, w, 380);
+  g.strokeStyle = "rgba(169,124,53,0.35)";
+  g.lineWidth = 1.5;
+  g.strokeRect(x + 18, y + 18, w - 36, h - 36);
   g.restore();
-
-  g.fillStyle = "#F3D8A0";
-  g.font = font(700, 28);
-  g.fillText(c.customerName ? `A GIFT FOR ${c.customerName.toUpperCase().slice(0, 24)}` : "A GIFT FOR YOU", W / 2, y + 90);
-  g.fillStyle = "#FFFFFF";
-  g.font = font(800, 150);
-  g.fillText(`${c.percent}% OFF`, W / 2, y + 245);
-  g.fillStyle = "#FBE9E9";
-  g.font = font(500, 32);
-  g.fillText("on your next purchase", W / 2, y + 310);
-
-  g.fillStyle = "#9B7A3A";
-  g.font = font(700, 26);
-  g.fillText("YOUR COUPON CODE", W / 2, y + 450);
+  g.fillStyle = INK;
+  for (const nx of [x, x + w]) {
+    g.beginPath();
+    g.arc(nx, cut, 28, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.setLineDash([10, 10]);
+  g.strokeStyle = "rgba(169,124,53,0.55)";
+  g.lineWidth = 2;
   g.beginPath();
-  g.roundRect(x + 60, y + 480, w - 120, 130, 26);
-  g.fillStyle = "#FFFFFF";
-  g.fill();
-  g.strokeStyle = "#D9B26A";
-  g.lineWidth = 3;
+  g.moveTo(x + 44, cut);
+  g.lineTo(x + w - 44, cut);
   g.stroke();
-  g.fillStyle = "#3A0B0E";
-  g.font = `700 76px "Courier New", monospace`;
-  g.fillText(c.code, W / 2, y + 570);
+  g.setLineDash([]);
 
-  g.textAlign = "left";
-  g.font = font(500, 32);
+  // Offer
+  g.font = `600 20px ${sans}`;
+  g.fillStyle = "#8A6A2E";
+  spaced("AN EXCLUSIVE PRIVILEGE", cx, y + 92, 7);
+  g.font = `italic 500 44px ${serif}`;
+  g.fillStyle = "#3A2A1A";
+  g.fillText(c.customerName ? `for ${c.customerName.slice(0, 26)}` : "reserved for you", cx, y + 148);
+  g.font = `600 236px ${serif}`;
+  g.fillStyle = goldFill(y + 180, y + 350);
+  g.fillText(`${c.percent}%`, cx, y + 350);
+  g.font = `700 30px ${sans}`;
+  g.fillStyle = "#6E1218";
+  spaced("OFF YOUR NEXT PURCHASE", cx, y + 404, 9);
+
+  // Code
+  g.font = `600 18px ${sans}`;
+  g.fillStyle = "#8A6A2E";
+  spaced("PRIVILEGE CODE", cx, cut + 70, 8);
+  const bx = x + 110, bw = w - 220, by = cut + 92, bh = 118;
+  g.strokeStyle = GOLD;
+  g.lineWidth = 2;
+  g.strokeRect(bx, by, bw, bh);
+  g.strokeStyle = "rgba(169,124,53,0.4)";
+  g.lineWidth = 1;
+  g.strokeRect(bx + 8, by + 8, bw - 16, bh - 16);
+  diamond(bx, by + bh / 2, 7);
+  diamond(bx + bw, by + bh / 2, 7);
+  let size = 74;
+  g.font = `600 ${size}px ${serif}`;
+  while (size > 40 && [...c.code].reduce((n, ch) => n + g.measureText(ch).width, 0) + 12 * (c.code.length - 1) > bw - 60) {
+    size -= 4;
+    g.font = `600 ${size}px ${serif}`;
+  }
+  g.fillStyle = "#1A1410";
+  spaced(c.code, cx, by + bh / 2 + size * 0.34, 12);
+
+  g.font = `500 23px ${sans}`;
   couponRules(c).forEach((r, i) => {
-    g.fillStyle = "#C1272D";
-    g.fillText("•", x + 80, y + 700 + i * 70);
-    g.fillStyle = "#4A4038";
-    g.fillText(r, x + 130, y + 700 + i * 70);
+    const ry = cut + 278 + i * 40;
+    g.fillStyle = "#5A4A38";
+    g.fillText(r, cx + 12, ry);
+    diamond(cx + 12 - g.measureText(r).width / 2 - 20, ry - 8, 5);
   });
 
-  g.textAlign = "center";
-  g.fillStyle = "#E7D9C3";
-  g.font = font(500, 28);
-  g.fillText(`Show this code at the store or enter it at checkout.${(c.phone ?? "8056642706") ? ` · ${c.phone ?? "8056642706"}` : ""}`, W / 2, y + h + 90);
+  // Footer
+  g.font = `600 17px ${sans}`;
+  g.fillStyle = "#B9A27A";
+  spaced("PRESENT THIS CODE AT THE STORE OR AT CHECKOUT", cx, 1218, 4);
+  const ph = c.phone ?? "8056642706";
+  if (ph) {
+    g.font = `500 30px ${serif}`;
+    g.fillStyle = goldFill(1240, 1275);
+    spaced(`+91 ${ph.slice(0, 5)} ${ph.slice(5)}`, cx, 1270, 3);
+  }
   return cv;
 }
 

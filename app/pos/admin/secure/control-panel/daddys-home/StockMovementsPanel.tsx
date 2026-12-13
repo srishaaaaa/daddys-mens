@@ -69,11 +69,7 @@ const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
 // Kept while the app is open, so the ledger shows straight away and refreshes quietly.
 let movementsCache: StockMovement[] | null = null;
 
-export default function StockMovementsPanel({
-  onExportSnapshot,
-}: {
-  onExportSnapshot: () => void;
-}) {
+export default function StockMovementsPanel() {
   // Bumping the tick refetches; the previous rows stay on screen meanwhile.
   const [reloadTick, setReloadTick] = useState(0);
   const [loaded, setLoaded] = useState<{
@@ -264,12 +260,6 @@ export default function StockMovementsPanel({
             className="w-9 h-9 rounded-lg border border-black/10 bg-white hover:bg-[#FAFAFA] flex items-center justify-center cursor-pointer disabled:cursor-wait"
           >
             <RefreshCw className={`w-4 h-4 text-[#000000]/70 ${loading ? "animate-spin" : ""}`} />
-          </button>
-          <button
-            onClick={onExportSnapshot}
-            className="text-[10px] font-bold text-[#15803D] bg-[#15803D]/5 border border-[#15803D]/30 hover:bg-[#15803D]/10 px-3 py-2.5 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" /> Stock Snapshot CSV
           </button>
           <button
             onClick={exportMovementsCSV}

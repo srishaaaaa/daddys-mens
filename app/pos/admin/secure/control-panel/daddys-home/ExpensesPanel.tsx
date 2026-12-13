@@ -5,6 +5,8 @@ import {
   Banknote, Check, Coins, List, Loader2, Pencil, PiggyBank, Plus, Receipt, Search, SlidersHorizontal, Tag, Trash2, Wallet,
 } from "lucide-react";
 import type { Expense, ExpenseCategory } from "@/lib/expenses";
+import { PeriodBar } from "./filterBar";
+import { downloadCsv } from "./loyaltyKit";
 import {
   createExpenseAction, createExpenseCategoryAction, deleteExpenseAction, deleteExpenseCategoryAction,
   listExpenseCategoriesAction, listExpensesAction, setExpenseCategoryActiveAction, updateExpenseAction,
@@ -266,37 +268,27 @@ export default function ExpensesPanel() {
             Record what the shop spends. Expenses are offset against sales to show your real Net Profit on the dashboard.
           </p>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5 bg-[#FAFAFA] border border-black/10 rounded-xl p-1">
-          {(
-            [["today", "Today"], ["week", "Week"], ["month", "Month"], ["year", "Year"], ["all", "All"], ["custom", "Custom"]] as [PeriodKey, string][]
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              onClick={() => setExpensePeriod(key)}
-              className={`px-3 py-1.5 rounded-lg text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer ${
-                expensePeriod === key ? "bg-[#C1272D] text-white shadow-sm" : "text-[#000000] hover:bg-black/5"
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+        {/* Same period bar as Order History: period, From / To dates, and the Excel (CSV) download */}
+        <PeriodBar
+          value={{ period: expensePeriod, from: expenseStartDate, to: expenseEndDate }}
+          onChange={(v) => {
+            setExpensePeriod(v.period);
+            setExpenseStartDate(v.from);
+            setExpenseEndDate(v.to);
+          }}
+          onExport={() =>
+            downloadCsv("expenses", [
+              ["Date", "What for", "Category", "Amount", "Paid by", "Notes"],
+              ...expenseStats.filtered.map((e) => [e.expense_date, e.title, e.category, e.amount, e.payment_mode, e.notes ?? ""]),
+              [],
+              ["", "", "Total", expenseStats.total, "", ""],
+            ])
+          }
+          exportDisabled={!expenseStats.filtered.length}
+        />
       </div>
 
       {loadError && <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold text-red-700">{loadError}</div>}
-
-      {expensePeriod === "custom" && (
-        <div className="flex flex-wrap items-end gap-3 mb-6 bg-white border border-black/10 rounded-xl p-4">
-          <div>
-            <label className={lab}>From</label>
-            <input type="date" value={expenseStartDate} onChange={(e) => setExpenseStartDate(e.target.value)} className="bg-[#FAFAFA] border border-black/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[#C1272D]" />
-          </div>
-          <div>
-            <label className={lab}>To</label>
-            <input type="date" value={expenseEndDate} onChange={(e) => setExpenseEndDate(e.target.value)} className="bg-[#FAFAFA] border border-black/10 rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-[#C1272D]" />
-          </div>
-        </div>
-      )}
 
       {/* Summary cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">

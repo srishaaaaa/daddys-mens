@@ -166,11 +166,12 @@ export async function overview(): Promise<Overview> {
   const byId = new Map(plans.map((p) => [p.id, p]));
   const members = (mb.data ?? []).map((r: any) => memberOf(r, byId));
   const events = ((pay.data ?? []) as any[]).map(eventOf);
-  const settings = settingsOf(st.data);
+  const shopCfg = await getShopSettings();
+  const settings: MemberSettings = { ...settingsOf(st.data), enabled: shopCfg.programMode === "membership" || shopCfg.programMode === "both" };
   const messages = ((ms.data ?? []) as any[]).map(messageOf);
 
   // Expiry reminders that are due now (once per membership, expiry date and reminder day).
-  if (settings.msgExpiry && settings.reminderDays.length && !ms.error) {
+  if (settings.enabled && settings.msgExpiry && settings.reminderDays.length && !ms.error) {
     const today = todayIST();
     const shop = (await getShopSettings()).shopName;
     const rows: any[] = [];
@@ -189,7 +190,7 @@ export async function overview(): Promise<Overview> {
 
   // Fee reminders for pending fees that have reached their due date (once per member and due date).
   const due = feesDue(members);
-  if (settings.msgFee && due.length && !ms.error) {
+  if (settings.enabled && settings.msgFee && due.length && !ms.error) {
     const shop = (await getShopSettings()).shopName;
     const owed = new Map<string, number>();
     for (const e of events) if (e.status === "pending" && !owed.has(e.memberId)) owed.set(e.memberId, e.amount); // newest first

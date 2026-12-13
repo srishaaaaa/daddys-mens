@@ -26,6 +26,7 @@ import {
   sendCouponAction,
 } from "@/app/pos/coupon-actions";
 import { unwrap } from "@/lib/actionResult";
+import { couponSerif } from "@/lib/couponFont";
 
 // These report problems as results; unwrap turns them back into errors that carry the real message.
 const saveCoupon = (...a: Parameters<typeof saveCouponAction>) => unwrap(saveCouponAction(...a));
@@ -58,7 +59,7 @@ const STATUS = {
 } as const;
 
 const field =
-  "h-12 w-full rounded-xl bg-[#F6F3E9] px-4 text-[14px] font-medium text-slate-900 outline-none ring-[#C1272D]/15 transition placeholder:text-slate-400 focus:bg-white focus:ring-4";
+  "h-11 w-full rounded-xl bg-[#F6F3E9] px-4 text-[14px] font-medium text-slate-900 outline-none ring-[#C1272D]/15 transition placeholder:text-slate-400 focus:bg-white focus:ring-4";
 const labelCls = "mb-1.5 block text-[10.5px] font-bold uppercase tracking-[0.12em] text-slate-600";
 
 const rupee = (n: number) => `₹${n.toLocaleString("en-IN")}`;
@@ -74,6 +75,32 @@ function gen() {
   crypto.getRandomValues(r);
   return Array.from(r, (n) => A[n % A.length]).join("");
 }
+
+/** The WhatsApp message that goes with a coupon. */
+function couponMessage(c: Coupon, shop: { shopName: string; phone: string }, name: string, link: string) {
+  return [
+    `Dear ${name || "Valued Customer"},`,
+    "",
+    c.audience === "loyalty"
+      ? `✨ *An exclusive privilege for our loyalty members at ${shop.shopName}* ✨`
+      : `✨ *An exclusive privilege from ${shop.shopName}* ✨`,
+    "",
+    `*${c.percent}% OFF* on your next purchase`,
+    `Your privilege code: *${c.code}*`,
+    "",
+    c.minOrder ? `◆ Valid on purchases of ${rupee(c.minOrder)} or more` : "◆ No minimum purchase",
+    ...(c.expiresAt ? [`◆ Valid till ${ddmmyyyy(c.expiresAt)}`] : []),
+    "◆ Applies to the item value only",
+    "",
+    `View your coupon: ${link}`,
+    "",
+    "With warm regards,",
+    `*${shop.shopName}*`,
+    ...(shop.phone ? [`📞 ${shop.phone.slice(0, 5)} ${shop.phone.slice(5)}`] : []),
+  ].join("\n");
+}
+
+const serifStyle = { fontFamily: couponSerif.style.fontFamily };
 
 const WaIcon = ({ size = 15 }: { size?: number }) => <MessageCircle width={size} height={size} />;
 
@@ -279,9 +306,9 @@ export default function CouponsPanel() {
 
         <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
           {/* ---------- new / edit ---------- */}
-          <section className="scroll-mt-4 rounded-3xl border border-black/10 bg-white p-5 shadow-sm sm:p-8">
-            <div className="mb-6 flex items-center justify-between gap-3">
-              <h3 className="flex items-center gap-2 text-[18px] font-bold text-slate-900">
+          <section className="scroll-mt-4 rounded-3xl border border-black/10 bg-white p-5 shadow-sm sm:p-6">
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="flex items-center gap-2 text-[17px] font-bold text-slate-900">
                 {f.id ? (
                   <>
                     <Pencil className="w-4 h-4" /> Edit {f.code || "coupon"}
@@ -299,32 +326,34 @@ export default function CouponsPanel() {
               )}
             </div>
 
-            <form ref={formRef} onSubmit={save} className="space-y-5">
-              <label className="block">
-                <span className={labelCls}>Coupon code *</span>
-                <span className="relative block">
-                  <input
-                    className={`${field} pr-28 uppercase`}
-                    placeholder="E.G. SUMMER20"
-                    value={f.code}
-                    maxLength={24}
-                    onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })}
-                    required
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setF({ ...f, code: gen() })}
-                    className="absolute right-2 top-1/2 h-8 -translate-y-1/2 rounded-lg bg-[#C1272D] px-4 text-[12.5px] font-bold text-white hover:bg-[#9B1C21] cursor-pointer"
-                  >
-                    Generate
-                  </button>
-                </span>
-              </label>
-              <div className="grid gap-5 sm:grid-cols-2">
+            <form ref={formRef} onSubmit={save} className="space-y-4">
+              <div className="grid gap-3 sm:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
+                <label className="block">
+                  <span className={labelCls}>Coupon code *</span>
+                  <span className="relative block">
+                    <input
+                      className={`${field} pr-24 font-mono uppercase tracking-wider`}
+                      placeholder="E.G. SUMMER20"
+                      value={f.code}
+                      maxLength={24}
+                      onChange={(e) => setF({ ...f, code: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") })}
+                      required
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setF({ ...f, code: gen() })}
+                      className="absolute right-1.5 top-1/2 h-8 -translate-y-1/2 rounded-lg bg-[#C1272D] px-3 text-[12px] font-bold text-white hover:bg-[#9B1C21] cursor-pointer"
+                    >
+                      Generate
+                    </button>
+                  </span>
+                </label>
                 <label className="block">
                   <span className={labelCls}>Discount % *</span>
                   <input className={field} type="number" min={1} max={100} step="0.5" placeholder="e.g. 15" value={f.percent} onChange={(e) => setF({ ...f, percent: e.target.value })} required />
                 </label>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
                 <label className="block">
                   <span className={labelCls}>Min order (₹)</span>
                   <input className={field} type="number" min={0} placeholder="e.g. 1000" value={f.minOrder} onChange={(e) => setF({ ...f, minOrder: e.target.value })} />
@@ -340,26 +369,27 @@ export default function CouponsPanel() {
               </div>
               <div>
                 <span className={labelCls}>Who can use it *</span>
-                <div className="grid gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Coupon audience">
+                <div className="grid grid-cols-3 gap-1 rounded-xl bg-[#F6F3E9] p-1" role="radiogroup" aria-label="Coupon audience">
                   {AUDIENCES.map((a) => (
                     <button
                       key={a.key}
                       type="button"
                       role="radio"
                       aria-checked={f.audience === a.key}
+                      title={a.hint}
                       onClick={() => setF({ ...f, audience: a.key })}
-                      className={`rounded-xl border px-3 py-2.5 text-left transition cursor-pointer ${f.audience === a.key ? "border-[#C1272D] bg-[#FBEFEF] ring-2 ring-[#C1272D]/15" : "border-slate-200 bg-white hover:bg-slate-50"}`}
+                      className={`h-9 truncate rounded-lg px-2 text-[12.5px] font-bold transition cursor-pointer ${f.audience === a.key ? "bg-white text-[#C1272D] shadow-sm ring-1 ring-[#C1272D]/30" : "text-slate-600 hover:text-slate-900"}`}
                     >
-                      <span className="block text-[13px] font-bold text-slate-900">{a.label}</span>
-                      <span className="block text-[11px] leading-snug text-slate-500">{a.hint}</span>
+                      {a.label}
                     </button>
                   ))}
                 </div>
+                <p className="mt-1.5 text-[11.5px] text-slate-500">{AUDIENCES.find((a) => a.key === f.audience)!.hint}.</p>
               </div>
-              <div className="flex items-center justify-between gap-4 rounded-xl bg-[#F6F3E9] px-4 py-3">
+              <div className="flex items-center justify-between gap-4 rounded-xl bg-[#F6F3E9] px-4 py-2.5">
                 <span>
                   <span className="block text-[13px] font-bold text-slate-800">Only for customers it&apos;s sent to</span>
-                  <span className="block text-[11.5px] text-slate-500">Works only for the mobile numbers you send it to from this page.</span>
+                  <span className="block text-[11.5px] text-slate-500">Works only for the numbers you send it to from this page.</span>
                 </span>
                 <button
                   type="button"
@@ -375,7 +405,7 @@ export default function CouponsPanel() {
               <button
                 type="submit"
                 disabled={busy}
-                className="h-12 w-full rounded-xl bg-[#C1272D] text-[14px] font-extrabold uppercase tracking-wide text-white shadow-[0_8px_20px_-10px_rgba(193,39,45,.9)] transition hover:bg-[#9B1C21] active:scale-[.99] disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-2"
+                className="h-11 w-full rounded-xl bg-[#C1272D] text-[13.5px] font-extrabold uppercase tracking-wide text-white shadow-[0_8px_20px_-10px_rgba(193,39,45,.9)] transition hover:bg-[#9B1C21] active:scale-[.99] disabled:opacity-50 cursor-pointer inline-flex items-center justify-center gap-2"
               >
                 {busy && <Loader2 className="w-4 h-4 animate-spin" />}
                 {busy ? "Saving…" : f.id ? "Save changes" : "Create coupon"}
@@ -384,7 +414,7 @@ export default function CouponsPanel() {
           </section>
 
           {/* ---------- list ---------- */}
-          <section className="rounded-3xl border border-black/10 bg-white p-5 shadow-sm sm:p-8">
+          <section className="rounded-3xl border border-black/10 bg-white p-5 shadow-sm sm:p-6">
             <h3 className="mb-4 flex items-center gap-2 text-[18px] font-bold text-slate-900">
               All Coupons{" "}
               <span className="grid h-6 min-w-6 place-items-center rounded-full bg-slate-900 px-1.5 text-[12px] text-white">{coupons.length}</span>
@@ -427,7 +457,14 @@ export default function CouponsPanel() {
                 {list.map((c) => {
                   const st = couponStatus(c);
                   return (
-                    <li key={c.id} className={`rounded-2xl border bg-white p-4 shadow-[0_1px_4px_rgba(15,23,42,.05)] transition ${f.id === c.id ? "border-slate-400" : st === "active" ? "border-emerald-100" : "border-slate-100"}`}>
+                    <li key={c.id} className={`flex overflow-hidden rounded-2xl border bg-white shadow-[0_1px_4px_rgba(15,23,42,.05)] transition ${f.id === c.id ? "border-[#C9A25C]" : "border-black/10"} ${st === "active" ? "" : "opacity-80"}`}>
+                      <div className="relative flex w-[84px] shrink-0 flex-col items-center justify-center bg-[#0D0A08] bg-[radial-gradient(circle_at_top,rgba(201,162,92,.25),transparent_70%)] py-4 text-center">
+                        <span style={serifStyle} className="bg-gradient-to-b from-[#F1DDA8] to-[#B8893E] bg-clip-text text-[30px] font-semibold leading-none text-transparent">{c.percent}%</span>
+                        <span className="mt-1 text-[9px] font-bold uppercase tracking-[0.3em] text-[#C9A25C]">Off</span>
+                        <span className="absolute -right-2 -top-2 h-4 w-4 rounded-full bg-white ring-1 ring-black/10" />
+                        <span className="absolute -bottom-2 -right-2 h-4 w-4 rounded-full bg-white ring-1 ring-black/10" />
+                      </div>
+                      <div className="min-w-0 flex-1 border-l-2 border-dashed border-[#C9A25C]/40 p-4">
                       <div className="flex flex-wrap items-center gap-2">
                         <b className="min-w-0 truncate font-mono text-[16px] tracking-wider text-slate-900">{c.code}</b>
                         <span className={`rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${STATUS[st][1]}`}>{STATUS[st][0]}</span>
@@ -442,11 +479,8 @@ export default function CouponsPanel() {
                           </span>
                         )}
                       </div>
-                      <p className="mt-1.5 text-[15px] font-extrabold text-[#C1272D]">
-                        {c.percent}% OFF
-                        {c.minOrder ? <span className="text-[12.5px] font-semibold text-slate-500"> · min {rupee(c.minOrder)}</span> : null}
-                      </p>
-                      <p className="mt-1 text-[12px] text-slate-500">
+                      <p className="mt-1.5 text-[12px] text-slate-500">
+                        {c.minOrder ? `Min ${rupee(c.minOrder)} • ` : ""}
                         Used {c.used} time{c.used === 1 ? "" : "s"}
                         {c.limit !== null && ` of ${c.limit}`} • {c.expiresAt ? `expires ${ddmmyyyy(c.expiresAt)}` : "no expiry"}
                         {c.sent > 0 && ` • sent ${c.sent}×`}
@@ -477,6 +511,7 @@ export default function CouponsPanel() {
                         <button type="button" onClick={() => remove(c)} aria-label={`Delete ${c.code}`} title="Delete" className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-slate-400 hover:border-red-200 hover:bg-red-50 hover:text-red-600 cursor-pointer">
                           <Trash2 className="w-[15px] h-[15px]" />
                         </button>
+                      </div>
                       </div>
                     </li>
                   );
@@ -510,29 +545,14 @@ function SendCoupon({ coupon: c, onClose, onSent }: { coupon: Coupon; onClose: (
   const who = name.trim();
   const base = (siteUrl || process.env.NEXT_PUBLIC_SITE_URL || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/$/, "");
   const link = `${base}/coupon/${c.code}${who ? `?n=${encodeURIComponent(who)}` : ""}`;
-  const message = [
-    `Dear ${who || "Customer"},`,
-    "",
-    `🎁 A special gift from *${shop.shopName}* 🎁`,
-    "",
-    `🎉 *${c.percent}% OFF*`,
-    `🔑 Your code: *${c.code}*`,
-    "",
-    c.minOrder ? `• Valid on purchases of ${rupee(c.minOrder)} or more` : "• No minimum purchase",
-    ...(c.expiresAt ? [`• Valid till ${ddmmyyyy(c.expiresAt)}`] : []),
-    "• Show this code at billing. Discount applies to the item value only.",
-    "",
-    `🎟️ Open your coupon: ${link}`,
-    "",
-    ...(shop.phone ? [`📞 ${shop.phone.slice(0, 5)} ${shop.phone.slice(5)}`] : []),
-  ].join("\n");
+  const message = couponMessage(c, shop, who, link);
 
   // PDF: the coupon as a one-page file, shared through the phone's share sheet (or downloaded on a computer).
   const viaPdf = async () => {
     if (!ok || busy) return;
     setBusy(true);
     try {
-      const cv = await drawCouponCanvas({ code: c.code, percent: c.percent, minOrder: c.minOrder, expiresAt: c.expiresAt, customerName: who || undefined, shopName: shop.shopName, phone: shop.phone });
+      const cv = await drawCouponCanvas({ code: c.code, percent: c.percent, minOrder: c.minOrder, expiresAt: c.expiresAt, customerName: who || undefined, shopName: shop.shopName, phone: shop.phone, serif: couponSerif.style.fontFamily });
       const file = new File([canvasToPdf(cv)], `coupon-${c.code}.pdf`, { type: "application/pdf" });
       const how = await sharePdf(file, message);
       if (how === "cancelled") return;
@@ -564,7 +584,7 @@ function SendCoupon({ coupon: c, onClose, onSent }: { coupon: Coupon; onClose: (
   };
 
   return (
-    <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
+    <div className={`${couponSerif.variable} fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm`}>
       <div className="w-full max-w-md overflow-hidden rounded-2xl border border-black/10 bg-white shadow-[0_20px_60px_rgba(0,0,0,0.3)]">
         <div className="flex items-center justify-between border-b border-black/10 p-5">
           <h3 className="text-base font-black text-black">
@@ -576,7 +596,7 @@ function SendCoupon({ coupon: c, onClose, onSent }: { coupon: Coupon; onClose: (
         </div>
         <div className="space-y-4 p-5">
           <p className="text-[12.5px] leading-relaxed text-slate-500">
-            The coupon goes as a link in the customer's WhatsApp chat, or as a PDF with "Generate & share PDF". It is recorded once the chat or share sheet has been used.
+            The coupon goes as a link in the customer&apos;s WhatsApp chat, or as a PDF with &ldquo;Generate &amp; share PDF&rdquo;. It is recorded once the chat or share sheet has been used.
           </p>
           <label className="block">
             <span className={labelCls}>
@@ -642,21 +662,10 @@ function BlastCoupon({ coupon: c, onClose, onSent }: { coupon: Coupon; onClose: 
   }, [scope]);
 
   const base = (siteUrl || process.env.NEXT_PUBLIC_SITE_URL || (typeof window !== "undefined" ? window.location.origin : "")).replace(/\/$/, "");
-  const messageFor = (name: string, phone: string) => {
-    const link = `${base}/coupon/${c.code}${name ? `?n=${encodeURIComponent(name)}` : ""}`;
-    return [
-      `Dear ${name || "Customer"},`, "",
-      c.audience === "loyalty" ? `🎁 An exclusive gift for our loyalty members at *${shop.shopName}* 🎁` : `🎁 A special gift from *${shop.shopName}* 🎁`, "",
-      `🎉 *${c.percent}% OFF*`, `🔑 Your code: *${c.code}*`, "",
-      c.minOrder ? `• Valid on purchases of ${rupee(c.minOrder)} or more` : "• No minimum purchase",
-      ...(c.expiresAt ? [`• Valid till ${ddmmyyyy(c.expiresAt)}`] : []),
-      "• Show this code at billing. Discount applies to the item value only.", "",
-      `🎟️ Open your coupon: ${link}`, ...(shop.phone ? ["", `📞 ${shop.phone.slice(0, 5)} ${shop.phone.slice(5)}`] : []),
-    ].join("\n") + (phone ? "" : "");
-  };
+  const messageFor = (name: string) => couponMessage(c, shop, name, `${base}/coupon/${c.code}${name ? `?n=${encodeURIComponent(name)}` : ""}`);
 
   const send = async (p: { phone: string; name: string }) => {
-    window.open(`https://wa.me/91${p.phone}?text=${encodeURIComponent(messageFor(p.name, p.phone))}`, "_blank", "noopener,noreferrer");
+    window.open(`https://wa.me/91${p.phone}?text=${encodeURIComponent(messageFor(p.name))}`, "_blank", "noopener,noreferrer");
     setDone((d) => [...d, p.phone]);
     try {
       await sendCouponAction(c.id, p.phone, c.restricted);

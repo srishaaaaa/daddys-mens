@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Download, X } from "lucide-react";
+import { Download, Search, X } from "lucide-react";
 
 /* Small building blocks shared by the Loyalty screens. Cream cards, red accents — the app's theme. */
 
@@ -139,6 +139,17 @@ export function SearchInput({ value, onChange, placeholder }: { value: string; o
   return (
     <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
       className="h-11 min-w-0 flex-1 rounded-xl bg-[#F6F3E9] px-4 text-[13px] font-medium outline-none focus:bg-white focus:ring-4 ring-[#C1272D]/15" />
+  );
+}
+
+/** A small, clearly visible search box: white with a border and a search icon. */
+export function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+  return (
+    <label className="relative block w-full sm:w-72">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
+        className="h-10 w-full rounded-xl border border-black/15 bg-white pl-9 pr-3 text-[13px] font-medium text-black shadow-sm outline-none placeholder:text-slate-400 focus:border-[#C1272D] focus:ring-4 ring-[#C1272D]/10" />
+    </label>
   );
 }
 

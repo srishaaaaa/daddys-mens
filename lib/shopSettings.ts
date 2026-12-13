@@ -22,7 +22,17 @@ export type ShopSettings = {
   stockAlarm: boolean;
   /** the alarm also beeps until it is acknowledged */
   stockAlarmSound: boolean;
+  /** which customer programmes run: none, one of them, or both (one per customer) */
+  programMode: ProgramMode;
+  /** with both on, the programme a customer who has both gets */
+  programPriority: ProgramPriority;
 };
+
+export type ProgramMode = "off" | "membership" | "loyalty" | "both";
+export type ProgramPriority = "membership" | "loyalty";
+const MODES: ProgramMode[] = ["off", "membership", "loyalty", "both"];
+export const cleanMode = (v: unknown): ProgramMode => (MODES.includes(v as ProgramMode) ? (v as ProgramMode) : "both");
+export const cleanPriority = (v: unknown): ProgramPriority => (v === "loyalty" ? "loyalty" : "membership");
 
 /** What the app used before these were editable, so nothing changes until the owner edits them. */
 export const DEFAULT_PROFILE = {
@@ -33,7 +43,7 @@ export const DEFAULT_PROFILE = {
   address: "East 2nd Street, Near Bombay Bhavan, 1st Floor, Pudukkottai - 622001.",
 };
 
-const EMPTY: ShopSettings = { upiId: "", upiName: "", upiPhone: "", upiQrMinutes: 5, publicUrl: "", defaultGst: false, gstRate: 5, gstInclusive: false, stockAlarm: true, stockAlarmSound: true, ...DEFAULT_PROFILE };
+const EMPTY: ShopSettings = { upiId: "", upiName: "", upiPhone: "", upiQrMinutes: 5, publicUrl: "", defaultGst: false, gstRate: 5, gstInclusive: false, stockAlarm: true, stockAlarmSound: true, programMode: "both", programPriority: "membership", ...DEFAULT_PROFILE };
 
 /** Reads the saved settings; if the table or the newer columns aren't there yet, falls back so nothing else breaks. */
 export async function getShopSettings(): Promise<ShopSettings> {
@@ -54,6 +64,8 @@ export async function getShopSettings(): Promise<ShopSettings> {
     gstRate: Number.isFinite(Number(data.default_gst_rate)) ? Number(data.default_gst_rate) : 5,
     gstInclusive: !!data.default_gst_inclusive,
     stockAlarm: data.stock_alarm !== false,
+    programMode: cleanMode(data.program_mode),
+    programPriority: cleanPriority(data.program_priority),
     stockAlarmSound: data.stock_alarm_sound !== false,
   };
 }
@@ -61,7 +73,7 @@ export async function getShopSettings(): Promise<ShopSettings> {
 /** The shop's public details (name, phone, address…), for pages and messages. */
 export async function getShopProfile() {
   const s = await getShopSettings();
-  return { shopName: s.shopName, tagline: s.tagline, phone: s.phone, email: s.email, address: s.address, publicUrl: s.publicUrl, defaultGst: s.defaultGst, gstRate: s.gstRate, gstInclusive: s.gstInclusive, stockAlarm: s.stockAlarm, stockAlarmSound: s.stockAlarmSound };
+  return { shopName: s.shopName, tagline: s.tagline, phone: s.phone, email: s.email, address: s.address, publicUrl: s.publicUrl, defaultGst: s.defaultGst, gstRate: s.gstRate, gstInclusive: s.gstInclusive, stockAlarm: s.stockAlarm, stockAlarmSound: s.stockAlarmSound, programMode: s.programMode, programPriority: s.programPriority };
 }
 export type ShopProfile = Awaited<ReturnType<typeof getShopProfile>>;
 
@@ -107,6 +119,8 @@ export function cleanSettings(raw: Partial<ShopSettings>): ShopSettings {
     gstRate: Math.round(rate * 100) / 100,
     gstInclusive: !!raw.gstInclusive,
     stockAlarm: raw.stockAlarm !== false,
+    programMode: cleanMode(raw.programMode),
+    programPriority: cleanPriority(raw.programPriority),
     stockAlarmSound: raw.stockAlarmSound !== false,
   };
 }
@@ -119,11 +133,12 @@ export async function saveShopSettings(raw: Partial<ShopSettings>): Promise<Shop
     shop_name: s.shopName, shop_tagline: s.tagline, shop_phone: s.phone, shop_email: s.email, shop_address: s.address,
     default_gst: s.defaultGst, default_gst_rate: s.gstRate, default_gst_inclusive: s.gstInclusive,
     stock_alarm: s.stockAlarm, stock_alarm_sound: s.stockAlarmSound,
+    program_mode: s.programMode, program_priority: s.programPriority,
     updated_at: new Date().toISOString(),
   });
   if (error) {
     throw new Error(
-      /shop_settings|shop_name|shop_tagline|shop_phone|shop_email|shop_address|default_gst|stock_alarm/.test(error.message)
+      /shop_settings|shop_name|shop_tagline|shop_phone|shop_email|shop_address|default_gst|stock_alarm|program_/.test(error.message)
         ? "Run the latest migrations (npm run migrate, or supabase/all_migrations.sql in Supabase) first."
         : error.message,
     );
