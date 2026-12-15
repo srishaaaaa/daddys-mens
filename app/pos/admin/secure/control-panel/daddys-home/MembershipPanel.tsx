@@ -159,6 +159,8 @@ export function applyResult(d: Overview, r: Result): Overview {
   };
 }
 
+const footBtn = "!h-auto min-w-0 flex-col !gap-1 whitespace-nowrap !px-0.5 py-2 !text-[9.5px] min-[400px]:!text-[11px] sm:!h-10 sm:flex-row sm:!gap-2 sm:!px-4 sm:!text-[12.5px]";
+
 const SOURCE_LABEL: Record<Source, string> = { manual: "Manual", single_bill: "Single bill", cumulative: "Total purchases" };
 
 /* ------------------------------------------------------------------ the digital card (screen + print) */
@@ -529,12 +531,12 @@ export default function MembershipPanel({
           title={<span className="flex items-center gap-2"><IdCard className="h-5 w-5 text-[#C1272D]" /> Membership</span>}
           onClose={() => setOpenId(null)}
           footer={
-            <div className="flex w-full flex-wrap items-center gap-2">
-              <Btn onClick={() => toggle(open)} className={open.off ? "" : "text-red-700"}><Power className="h-4 w-4" /> {open.off ? "Activate" : "Deactivate"}</Btn>
-              <span className="flex-1" />
-              <Btn onClick={() => printCard(open, shop)}><Printer className="h-4 w-4" /> Print card</Btn>
-              <Btn onClick={() => setUpgrading(open)}><TrendingUp className="h-4 w-4" /> Upgrade</Btn>
-              <Btn kind="red" onClick={() => setRenewing(open)}><RefreshCw className="h-4 w-4" /> Renew</Btn>
+            // Always one line: four equal buttons, with the icon above the label on a phone.
+            <div className="grid w-full grid-cols-4 gap-2">
+              <Btn onClick={() => toggle(open)} className={cx(footBtn, !open.off && "text-red-700")}><Power className="h-4 w-4" /> {open.off ? "Activate" : "Deactivate"}</Btn>
+              <Btn onClick={() => printCard(open, shop)} className={footBtn}><Printer className="h-4 w-4" /> Print card</Btn>
+              <Btn onClick={() => setUpgrading(open)} className={footBtn}><TrendingUp className="h-4 w-4" /> Upgrade</Btn>
+              <Btn kind="red" onClick={() => setRenewing(open)} className={footBtn}><RefreshCw className="h-4 w-4" /> Renew</Btn>
             </div>
           }
         >

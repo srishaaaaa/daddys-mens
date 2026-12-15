@@ -26,7 +26,9 @@ import {
   sendCouponAction,
 } from "@/app/pos/coupon-actions";
 import { unwrap } from "@/lib/actionResult";
-import { couponSerif } from "@/lib/couponFont";
+import { couponDisplay, couponSerif } from "@/lib/couponFont";
+// api.whatsapp.com, not wa.me: the wa.me redirect turns every emoji into "�".
+import { waLink } from "@/lib/membershipMessages";
 
 // These report problems as results; unwrap turns them back into errors that carry the real message.
 const saveCoupon = (...a: Parameters<typeof saveCouponAction>) => unwrap(saveCouponAction(...a));
@@ -79,28 +81,28 @@ function gen() {
 /** The WhatsApp message that goes with a coupon. */
 function couponMessage(c: Coupon, shop: { shopName: string; phone: string }, name: string, link: string) {
   return [
-    `Dear ${name || "Valued Customer"},`,
+    `Dear ${name || "Valued Customer"}, 👋`,
     "",
     c.audience === "loyalty"
-      ? `✨ *An exclusive privilege for our loyalty members at ${shop.shopName}* ✨`
-      : `✨ *An exclusive privilege from ${shop.shopName}* ✨`,
+      ? `🎁 *An exclusive privilege for our loyalty members at ${shop.shopName}* 🎁`
+      : `🎁 *An exclusive privilege from ${shop.shopName}* 🎁`,
     "",
-    `*${c.percent}% OFF* on your next purchase`,
-    `Your privilege code: *${c.code}*`,
+    `🎉 *${c.percent}% OFF* on your next purchase`,
+    `🔑 Your privilege code: *${c.code}*`,
     "",
-    c.minOrder ? `◆ Valid on purchases of ${rupee(c.minOrder)} or more` : "◆ No minimum purchase",
-    ...(c.expiresAt ? [`◆ Valid till ${ddmmyyyy(c.expiresAt)}`] : []),
-    "◆ Applies to the item value only",
+    c.minOrder ? `🛍️ Valid on purchases of ${rupee(c.minOrder)} or more` : "🛍️ No minimum purchase",
+    ...(c.expiresAt ? [`📅 Valid till ${ddmmyyyy(c.expiresAt)}`] : []),
+    "✅ Applies to the item value only",
     "",
-    `View your coupon: ${link}`,
+    `🎟️ View your coupon: ${link}`,
     "",
-    "With warm regards,",
+    "With warm regards, ❤️",
     `*${shop.shopName}*`,
     ...(shop.phone ? [`📞 ${shop.phone.slice(0, 5)} ${shop.phone.slice(5)}`] : []),
   ].join("\n");
 }
 
-const serifStyle = { fontFamily: couponSerif.style.fontFamily };
+const serifStyle = { fontFamily: couponDisplay.style.fontFamily };
 
 const WaIcon = ({ size = 15 }: { size?: number }) => <MessageCircle width={size} height={size} />;
 
@@ -457,14 +459,14 @@ export default function CouponsPanel() {
                 {list.map((c) => {
                   const st = couponStatus(c);
                   return (
-                    <li key={c.id} className={`flex overflow-hidden rounded-2xl border bg-white shadow-[0_1px_4px_rgba(15,23,42,.05)] transition ${f.id === c.id ? "border-[#C9A25C]" : "border-black/10"} ${st === "active" ? "" : "opacity-80"}`}>
-                      <div className="relative flex w-[84px] shrink-0 flex-col items-center justify-center bg-[#0D0A08] bg-[radial-gradient(circle_at_top,rgba(201,162,92,.25),transparent_70%)] py-4 text-center">
-                        <span style={serifStyle} className="bg-gradient-to-b from-[#F1DDA8] to-[#B8893E] bg-clip-text text-[30px] font-semibold leading-none text-transparent">{c.percent}%</span>
-                        <span className="mt-1 text-[9px] font-bold uppercase tracking-[0.3em] text-[#C9A25C]">Off</span>
+                    <li key={c.id} className={`flex overflow-hidden rounded-2xl border bg-white shadow-[0_1px_4px_rgba(15,23,42,.05)] transition ${f.id === c.id ? "border-[#C1272D]" : "border-black/10"} ${st === "active" ? "" : "opacity-80"}`}>
+                      <div className="relative flex w-[84px] shrink-0 flex-col items-center justify-center bg-[#0D0A08] bg-[radial-gradient(circle_at_top,rgba(193,39,45,.55),transparent_70%)] py-4 text-center">
+                        <span style={serifStyle} className="bg-gradient-to-b from-white to-[#DDD0C2] bg-clip-text text-[26px] font-semibold leading-tight text-transparent">{c.percent}%</span>
+                        <span className="mt-1 text-[9px] font-bold uppercase tracking-[0.3em] text-[#FF8A8F]">Off</span>
                         <span className="absolute -right-2 -top-2 h-4 w-4 rounded-full bg-white ring-1 ring-black/10" />
                         <span className="absolute -bottom-2 -right-2 h-4 w-4 rounded-full bg-white ring-1 ring-black/10" />
                       </div>
-                      <div className="min-w-0 flex-1 border-l-2 border-dashed border-[#C9A25C]/40 p-4">
+                      <div className="min-w-0 flex-1 border-l-2 border-dashed border-[#C1272D]/40 p-4">
                       <div className="flex flex-wrap items-center gap-2">
                         <b className="min-w-0 truncate font-mono text-[16px] tracking-wider text-slate-900">{c.code}</b>
                         <span className={`rounded-md border px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide ${STATUS[st][1]}`}>{STATUS[st][0]}</span>
@@ -552,12 +554,12 @@ function SendCoupon({ coupon: c, onClose, onSent }: { coupon: Coupon; onClose: (
     if (!ok || busy) return;
     setBusy(true);
     try {
-      const cv = await drawCouponCanvas({ code: c.code, percent: c.percent, minOrder: c.minOrder, expiresAt: c.expiresAt, customerName: who || undefined, shopName: shop.shopName, phone: shop.phone, serif: couponSerif.style.fontFamily });
+      const cv = await drawCouponCanvas({ code: c.code, percent: c.percent, minOrder: c.minOrder, expiresAt: c.expiresAt, customerName: who || undefined, shopName: shop.shopName, phone: shop.phone, serif: couponSerif.style.fontFamily, display: couponDisplay.style.fontFamily });
       const file = new File([canvasToPdf(cv)], `coupon-${c.code}.pdf`, { type: "application/pdf" });
       const how = await sharePdf(file, message);
       if (how === "cancelled") return;
       // No share sheet (most computers): the PDF was downloaded, so open the chat to attach it.
-      if (how === "downloaded") window.open(`https://wa.me/91${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
+      if (how === "downloaded") window.open(waLink(phone, message), "_blank", "noopener,noreferrer");
       await sendCouponAction(c.id, phone, only);
       onSent();
       onClose();
@@ -570,7 +572,7 @@ function SendCoupon({ coupon: c, onClose, onSent }: { coupon: Coupon; onClose: (
 
   const viaWhatsApp = async () => {
     if (!ok || busy) return;
-    window.open(`https://wa.me/91${phone}?text=${encodeURIComponent(message)}`, "_blank", "noopener,noreferrer");
+    window.open(waLink(phone, message), "_blank", "noopener,noreferrer");
     setBusy(true);
     try {
       await sendCouponAction(c.id, phone, only);
@@ -584,7 +586,7 @@ function SendCoupon({ coupon: c, onClose, onSent }: { coupon: Coupon; onClose: (
   };
 
   return (
-    <div className={`${couponSerif.variable} fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm`}>
+    <div className={`${couponSerif.variable} ${couponDisplay.variable} fixed inset-0 z-[110] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm`}>
       <div className="w-full max-w-md overflow-hidden rounded-2xl border border-black/10 bg-white shadow-[0_20px_60px_rgba(0,0,0,0.3)]">
         <div className="flex items-center justify-between border-b border-black/10 p-5">
           <h3 className="text-base font-black text-black">
@@ -665,7 +667,7 @@ function BlastCoupon({ coupon: c, onClose, onSent }: { coupon: Coupon; onClose: 
   const messageFor = (name: string) => couponMessage(c, shop, name, `${base}/coupon/${c.code}${name ? `?n=${encodeURIComponent(name)}` : ""}`);
 
   const send = async (p: { phone: string; name: string }) => {
-    window.open(`https://wa.me/91${p.phone}?text=${encodeURIComponent(messageFor(p.name))}`, "_blank", "noopener,noreferrer");
+    window.open(waLink(p.phone, messageFor(p.name)), "_blank", "noopener,noreferrer");
     setDone((d) => [...d, p.phone]);
     try {
       await sendCouponAction(c.id, p.phone, c.restricted);

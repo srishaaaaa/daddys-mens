@@ -772,7 +772,7 @@ export default function POSBilling() {
       }
 
       if (boot.upi) setUpiCfg(boot.upi);
-      if (boot.settings) seedSettings(boot.settings);
+      if (boot.settings) seedSettings(boot.settings, boot.membership?.settings);
       if (boot.members) setMemberPhones(boot.members);
       if (boot.membership) setMship(boot.membership);
       // Warm the other tabs in the background so they open instantly (these quietly do nothing for staff).

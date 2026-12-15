@@ -5,7 +5,6 @@ import {
   Boxes,
   Check,
   CheckCircle2,
-  ChevronDown,
   Download,
   History,
   Loader2,
@@ -36,7 +35,6 @@ import {
   updateInventoryItemAction,
 } from "@/app/pos/inventory-actions";
 import StockMovementsPanel from "./StockMovementsPanel";
-import { productImageToDataUrl } from "@/lib/imageUpload";
 
 // Same shape the reference POS uses for a catalogue row.
 type CatalogItem = {
@@ -90,7 +88,6 @@ export default function InventoryPanel() {
   const [loading, setLoading] = useState(!inventoryCache);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [inventorySearch, setInventorySearch] = useState("");
-  const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
 
   const fetchData = useCallback(async () => {
     try {
@@ -137,6 +134,7 @@ export default function InventoryPanel() {
   const [newCatStock, setNewCatStock] = useState<NumField>(0);
   const [newCatLowStock, setNewCatLowStock] = useState<NumField>(0);
   const [newCatActive, setNewCatActive] = useState(true);
+  // No photo field in the form: an item that already has a photo keeps it when edited.
   const [newCatImage, setNewCatImage] = useState<string | null>(null);
 
   const resetCatalogForm = () => {
@@ -545,52 +543,20 @@ export default function InventoryPanel() {
                   </thead>
                   <tbody className="divide-y divide-black/5">
                     {filteredInventory.map((p) => {
-                      const isExpanded = expandedProductId === p.id;
                       return (
                         <React.Fragment key={p.id}>
                           <tr
-                            className="hover:bg-[#FAFAFA] cursor-pointer transition-colors"
-                            onClick={() => setExpandedProductId(isExpanded ? null : p.id)}
+                            className="hover:bg-[#FAFAFA] transition-colors"
                           >
                             <td className="p-3">
                               <div className="flex items-start gap-2.5">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setExpandedProductId(isExpanded ? null : p.id);
-                                  }}
-                                  className={`mt-0.5 w-6 h-6 rounded-md flex items-center justify-center transition-all shrink-0 cursor-pointer ${
-                                    isExpanded
-                                      ? "bg-[#C1272D] text-white shadow-xs"
-                                      : "bg-black/5 hover:bg-black/15 text-black/70 hover:text-black"
-                                  }`}
-                                  title={isExpanded ? "Click to collapse details" : "Click dropdown to open product details"}
-                                  aria-label="Toggle details dropdown"
-                                >
-                                  <ChevronDown
-                                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                                      isExpanded ? "rotate-180 text-white" : ""
-                                    }`}
-                                  />
-                                </button>
                                 {p.imageUrl && (
                                   // eslint-disable-next-line @next/next/no-img-element
                                   <img src={p.imageUrl} alt="" className="w-10 h-10 rounded-md object-cover border border-black/10 shrink-0" />
                                 )}
                                 <div className="flex-1 min-w-0">
-                                  <div className="text-sm font-bold text-[#000000] flex items-center gap-2 flex-wrap">
-                                    <span>{p.name}</span>
-                                    <span
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setExpandedProductId(isExpanded ? null : p.id);
-                                      }}
-                                      className="text-[9px] text-[#C1272D] hover:underline font-bold cursor-pointer inline-flex items-center gap-0.5"
-                                    >
-                                      {isExpanded ? "▲ Hide Details" : "▼ Open in detail"}
-                                    </span>
-                                  </div>
+                                  <div className="text-sm font-bold text-[#000000]">{p.name}</div>
+                                  <div className="text-[10px] font-semibold text-[#000000]/60 mt-0.5">{p.category || "General"}</div>
                                   {p.desc && (
                                     <div className="text-[10px] font-semibold text-[#000000]/60 mt-0.5">{p.desc}</div>
                                   )}
@@ -633,21 +599,7 @@ export default function InventoryPanel() {
                               
                             </td>
                             <td className="p-3 text-right">
-                              <div className="flex justify-end gap-1.5" onClick={(e) => e.stopPropagation()}>
-                                <button
-                                  onClick={() => setExpandedProductId(isExpanded ? null : p.id)}
-                                  className={`text-[10px] font-bold px-2.5 py-1.5 rounded uppercase tracking-wider transition-all cursor-pointer inline-flex items-center gap-1 ${
-                                    isExpanded
-                                      ? "bg-[#C1272D] text-white shadow-xs"
-                                      : "text-[#C1272D] hover:bg-[#C1272D]/10 border border-[#C1272D]/30"
-                                  }`}
-                                  title={isExpanded ? "Collapse product details" : "Open product details"}
-                                >
-                                  <ChevronDown
-                                    className={`w-3 h-3 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`}
-                                  />
-                                  {isExpanded ? "Close" : "Details"}
-                                </button>
+                              <div className="flex justify-end gap-1.5">
                                 <button
                                   onClick={() => openEditCatalog(p)}
                                   className="text-[10px] font-bold text-[#C1272D] hover:text-white hover:bg-[#C1272D] border border-[#C1272D]/30 px-2.5 py-1.5 rounded uppercase tracking-wider transition-colors cursor-pointer inline-flex items-center gap-1"
@@ -676,67 +628,6 @@ export default function InventoryPanel() {
                               </div>
                             </td>
                           </tr>
-                          {isExpanded && (
-                            <tr className="bg-[#FAFAFA] border-b border-black/5">
-                              <td colSpan={3} className="p-4">
-                                <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm">
-                                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 mb-3 border-b border-black/5">
-                                    <div className="flex items-center gap-2">
-                                      <span className="w-2 h-2 rounded-full bg-[#C1272D]" />
-                                      <h4 className="text-xs font-black text-black uppercase tracking-wider">
-                                        Product Detail — {p.name}
-                                      </h4>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                      <button
-                                        onClick={() => openEditCatalog(p)}
-                                        className="text-[10px] font-bold text-white bg-[#C1272D] hover:bg-[#9B1C21] px-3 py-1.5 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1 shadow-xs"
-                                      >
-                                        <Pencil className="w-3 h-3" /> Edit
-                                      </button>
-                                      {p.itemType !== "SERVICE" && (
-                                        <button
-                                          onClick={() => openStockAdjust(p)}
-                                          className="text-[10px] font-bold text-black bg-white hover:bg-[#C1272D] hover:text-white border border-black/15 px-3 py-1.5 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1"
-                                          title="Adjust stock — restock, return, loss or reconcile"
-                                        >
-                                          <SlidersHorizontal className="w-3 h-3" /> Adjust Stock
-                                        </button>
-                                      )}
-                                      <button
-                                        onClick={() => setExpandedProductId(null)}
-                                        className="text-[10px] font-bold text-black/70 hover:text-black bg-black/5 hover:bg-black/10 px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
-                                      >
-                                        Close
-                                      </button>
-                                    </div>
-                                  </div>
-                                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-xs">
-                                    <div>
-                                      <div className="text-[9px] font-bold text-black/40 uppercase tracking-wider mb-0.5">
-                                        Selling Price
-                                      </div>
-                                      <div className="font-black text-black">₹{rupees(p.price ?? 0)}</div>
-                                    </div>
-                                    <div>
-                                      <div className="text-[9px] font-bold text-black/40 uppercase tracking-wider mb-0.5">
-                                        Category
-                                      </div>
-                                      <div className="font-bold text-black">{p.category || "General"}</div>
-                                    </div>
-                                    {p.desc && (
-                                      <div className="col-span-2 sm:col-span-3">
-                                        <div className="text-[9px] font-bold text-black/40 uppercase tracking-wider mb-0.5">
-                                          Description
-                                        </div>
-                                        <div className="font-semibold text-black/70">{p.desc}</div>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              </td>
-                            </tr>
-                          )}
                         </React.Fragment>
                       );
                     })}
@@ -1171,47 +1062,6 @@ export default function InventoryPanel() {
                   onChange={(e) => setNewCatName(e.target.value)}
                   autoFocus
                 />
-              </div>
-
-              <div>
-                <label className="block text-[10px] font-bold text-gray-600 uppercase tracking-widest mb-1.5">
-                  Photo (Optional)
-                </label>
-                <div className="flex items-center gap-3">
-                  <div className="w-16 h-16 rounded-lg border border-gray-200 bg-gray-50 overflow-hidden flex items-center justify-center shrink-0">
-                    {newCatImage ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img src={newCatImage} alt="Product" className="w-full h-full object-cover" />
-                    ) : (
-                      <span className="text-[9px] font-bold text-gray-400 uppercase">No photo</span>
-                    )}
-                  </div>
-                  <div className="flex flex-col gap-1.5">
-                    <label className="inline-block text-[10px] font-bold uppercase tracking-widest px-3 py-2 rounded-lg border border-gray-200 bg-white hover:border-gray-300 cursor-pointer">
-                      {newCatImage ? "Change photo" : "Upload photo"}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          e.target.value = "";
-                          if (!file) return;
-                          try {
-                            setNewCatImage(await productImageToDataUrl(file));
-                          } catch (err) {
-                            alert(err instanceof Error ? err.message : "Could not use that image.");
-                          }
-                        }}
-                      />
-                    </label>
-                    {newCatImage && (
-                      <button type="button" onClick={() => setNewCatImage(null)} className="text-[10px] font-bold uppercase tracking-widest text-gray-500 hover:text-red-600 text-left cursor-pointer">
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                </div>
               </div>
 
               <div>

@@ -43,10 +43,13 @@ const toForm = (s: SettingsData): Form => ({
 
 // Kept while the app is open, so the tab shows straight away and refreshes quietly.
 let settingsCache: SettingsData | null = null;
+// The membership fee card uses the membership settings; kept the same way so it appears with the other cards.
+let memberCache: MemberSettings | null = null;
 
 /** Gives the tab settings that were already loaded, so it opens instantly. */
-export function seedSettings(s: SettingsData) {
+export function seedSettings(s: SettingsData, member?: MemberSettings | null) {
   settingsCache = s;
+  if (member) memberCache = member;
 }
 
 /** Loads the settings ahead of time (after sign-in) so the tab opens instantly. */
@@ -85,17 +88,22 @@ export default function SettingsPanel() {
   }, []);
 
   // Membership fee alert: kept with the membership settings, edited here in its own card.
-  const [ms, setMs] = useState<MemberSettings | null>(null);
-  const [msSaved, setMsSaved] = useState<MemberSettings | null>(null);
+  const [ms, setMs] = useState<MemberSettings | null>(memberCache);
+  const [msSaved, setMsSaved] = useState<MemberSettings | null>(memberCache);
+  const [msLoading, setMsLoading] = useState(!memberCache);
   useEffect(() => {
     let live = true;
     getMembershipSettingsAction()
       .then((m) => {
         if (!live) return;
-        setMs(m);
+        const before = JSON.stringify(memberCache);
+        memberCache = m;
+        // refresh quietly, without undoing a switch that was just changed
+        setMs((cur) => (!cur || JSON.stringify(cur) === before ? m : cur));
         setMsSaved(m);
       })
-      .catch(() => { /* membership not set up: the card says so */ });
+      .catch(() => { /* membership not set up: the card says so */ })
+      .finally(() => live && setMsLoading(false));
     return () => {
       live = false;
     };
@@ -110,6 +118,7 @@ export default function SettingsPanel() {
     try {
       if (msDirty && ms) {
         const m = await unwrap(saveMembershipSettingsAction(ms));
+        memberCache = m;
         setMs(m);
         setMsSaved(m);
         window.dispatchEvent(new CustomEvent<MemberSettings>(MEMBER_SETTINGS_EVENT, { detail: m }));
@@ -174,7 +183,7 @@ export default function SettingsPanel() {
 
         {error && <div className="mb-5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold text-red-700">{error}</div>}
 
-        {loading ? (
+        {loading || msLoading ? (
           <div className="animate-pulse grid gap-6 lg:grid-cols-2" aria-label="Loading settings">
             <div className="h-[420px] rounded-3xl border border-black/10 bg-white" />
             <div className="h-[420px] rounded-3xl border border-black/10 bg-white" />
@@ -275,7 +284,7 @@ export default function SettingsPanel() {
                 </h3>
                 <p className="-mt-3 text-[12px] text-slate-500">For membership fees marked &ldquo;Pending&rdquo; with a pay-by date.</p>
                 {!ms ? (
-                  <p className="rounded-xl bg-[#F6F3E9] px-4 py-4 text-[13px] text-slate-500">Loading… (if this stays, membership isn&apos;t set up in the database yet).</p>
+                  <p className="rounded-xl bg-[#F6F3E9] px-4 py-4 text-[13px] text-slate-500">Could not load these settings. Refresh the page to try again.</p>
                 ) : (
                   <>
                     <Toggle on={ms.feeAlerts} onChange={(v) => setMs({ ...ms, feeAlerts: v })} title="Fee-due alert"
