@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, useMemo } from "react";
 import {
   User,
   Receipt,
@@ -37,8 +37,45 @@ import {
   AlertTriangle,
   Loader2,
   RefreshCw,
+  MessageCircle,
+  Star,
+  Check,
+  PiggyBank,
+  TrendingDown,
+  Settings as SettingsIcon,
+  IdCard,
 } from "lucide-react";
 import InstallAppButton from "@/app/install-app-button";
+import InventoryPanel from "./InventoryPanel";
+import CouponsPanel from "./CouponsPanel";
+import LoyaltyPanel, { prefetchLoyalty } from "./LoyaltyPanel";
+import MembershipPanel, { applyResult, type BillRow } from "./MembershipPanel";
+import MembershipBillingBox, { type PendingEnroll } from "./MembershipBillingBox";
+import type { DatedSalesBill } from "./MembershipAnalytics";
+import StockAlarm, { type AlarmCfg } from "./StockAlarm";
+import { FeeDuePopup, MEMBER_SETTINGS_EVENT } from "./FeeAlerts";
+import { enrollFromBillingAction, attachMemberToOrderAction, markMessageAction } from "@/app/pos/membership-actions";
+import { waLink } from "@/lib/membershipMessages";
+import { EMPTY_OVERVIEW, eligibleAmount, liveOffer, memberDiscount, stateOf, type MemberMessage, type Overview } from "@/lib/membershipTypes";
+import { prefetchInventory } from "./InventoryPanel";
+import { prefetchCoupons } from "./CouponsPanel";
+import { prefetchExpenses } from "./ExpensesPanel";
+import { PROGRAMS_EVENT, seedSettings, type Programs } from "./SettingsPanel";
+import ExpensesPanel from "./ExpensesPanel";
+import { listExpensesAction } from "@/app/pos/expense-actions";
+import SettingsPanel from "./SettingsPanel";
+import PrintSettingsModal from "@/app/_components/PrintSettingsModal";
+import { listBillOffersAction, loyaltyLookupAction, loyaltyRegisterAction, loyaltySettleAction, recordOffersGivenAction } from "@/app/pos/loyalty-actions";
+import { offerEntitlements } from "@/lib/loyalty/gifts";
+import { pointsValue, redeemCap } from "@/lib/loyalty/engine";
+import type { GiftOffer, LoyaltyLookup } from "@/lib/loyalty/types";
+import { suggestCustomersAction } from "@/app/pos/loyalty-actions";
+import { UpiQrCard } from "@/app/_components/UpiQrCard";
+import { createPayLinkAction, getUpiConfigAction } from "@/app/pos/pay-actions";
+import { bootstrapAction } from "@/app/pos/bootstrap-action";
+import { getShopProfileAction, saveProgramsAction } from "@/app/pos/settings-actions";
+import { listCouponsAction, redeemCouponAction, validateCouponAction } from "@/app/pos/coupon-actions";
+import type { Coupon as DbCoupon } from "@/lib/couponTypes";
 import {
   createProductAction,
   deleteProductAction,
@@ -51,12 +88,27 @@ import {
   verifyPasscode,
   logoutAction,
 } from "@/app/pos/actions";
+import { unwrap } from "@/lib/actionResult";
+
+// These report problems as results; unwrap turns them back into errors that carry the real message.
+const registerLoyaltyCustomer = (...a: Parameters<typeof loyaltyRegisterAction>) => unwrap(loyaltyRegisterAction(...a));
+
+
+const UPI_CHANNELS = [
+  { key: "counter_qr", label: "Counter QR" },
+  { key: "whatsapp_link", label: "WhatsApp payment link" },
+  { key: "guest_phone", label: "Guest's phone QR" },
+  { key: "gpay_number", label: "GPay number" },
+  { key: "other", label: "Other UPI" },
+] as const;
 
 type CatalogItem = {
   id: string;
+  imageUrl?: string | null;
   name: string;
   desc?: string;
   price?: number;
+  category?: string;
 };
 
 // The catalog lives entirely in the `products` table — the built-in items were
@@ -83,9 +135,47 @@ type CompletedOrder = {
   deliveryFee: number;
   grandTotal: number;
   cashReceived: number;
-  paymentMethod?: "CASH" | "CARD" | "GPAY";
+  paymentMethod?: "CASH" | "CARD" | "GPAY" | "SPLIT";
+  splitCash?: number;
+  splitUpi?: number;
+  splitCard?: number;
+  /** saved GST flag; undefined on bills from before it existed */
+  isGst?: boolean;
+  /** membership discount applied on this bill */
+  memberNo?: string | null;
+  memberPlan?: string | null;
+  /** the part of the member discount that came from the plan's extra offer percentage */
+  memberOfferAmount?: number;
+  /** money handed back on this bill */
+  refundAmount?: number;
+  refundedAt?: string | null;
+  refundNote?: string | null;
+  /** loyalty on this bill: points used / earned and the rupees the used points took off */
+  loyaltyUsed?: number;
+  loyaltyEarned?: number;
+  loyaltyDiscount?: number;
   date: string;
   status: "Completed" | "Pending";
+};
+
+/* A stat card for the analytics screens. */
+const AnalyticsCard = ({
+  label, value, sub, icon, tone = "slate", valueClass = "", subContent,
+}: {
+  label: string; value: React.ReactNode; sub?: string; icon: React.ReactNode;
+  tone?: "slate" | "green" | "teal" | "pink" | "violet"; valueClass?: string; subContent?: React.ReactNode;
+}) => {
+  const chip = { slate: "bg-slate-100 text-slate-600", green: "bg-emerald-100 text-emerald-700", teal: "bg-cyan-100 text-cyan-700", pink: "bg-[#C1272D]/10 text-[#C1272D]", violet: "bg-violet-100 text-violet-700" }[tone];
+  return (
+    <div className="bg-white border border-black/10 rounded-2xl p-5 shadow-sm transition-shadow hover:shadow-md min-w-0">
+      <div className="flex justify-between items-start gap-2">
+        <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#000000]">{label}</span>
+        <span className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${chip}`}>{icon}</span>
+      </div>
+      <div className={`mt-5 mb-1.5 text-[26px] leading-none font-black tracking-tight text-[#000000] truncate ${valueClass}`}>{value}</div>
+      {subContent ?? <div className="text-[10.5px] font-semibold text-[#000000]/70 truncate">{sub}</div>}
+    </div>
+  );
 };
 
 const SearchableItemInput = ({
@@ -268,14 +358,22 @@ const SearchableItemInput = ({
                     }}
                     onMouseEnter={() => setSelectedIndex(idx)}
                   >
-                    <div className="text-sm font-bold text-[#000000]">
-                      {catItem.name}
-                    </div>
-                    {catItem.desc && (
-                      <div className="text-[11px] font-semibold uppercase tracking-wider text-[#000000] mt-1">
-                        {catItem.desc}
+                    <div className="flex items-center gap-3">
+                      {catItem.imageUrl && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={catItem.imageUrl} alt="" className="w-10 h-10 rounded-md object-cover border border-black/10 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-[#000000]">
+                          {catItem.name}
+                        </div>
+                        {catItem.desc && (
+                          <div className="text-[11px] font-semibold uppercase tracking-wider text-[#000000] mt-1">
+                            {catItem.desc}
+                          </div>
+                        )}
                       </div>
-                    )}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -290,6 +388,61 @@ const SearchableItemInput = ({
     </div>
   );
 };
+
+function OrderBody({ o }: { o: CompletedOrder }) {
+  const offerAmt = o.memberOfferAmount ?? 0;
+  const isGst = o.isGst !== undefined ? o.isGst : o.items.some((i) => i.name.startsWith("GST ("));
+  const lines = o.items.filter((i) => !i.name.startsWith("GST ("));
+  const gstLine = o.items.find((i) => i.name.startsWith("GST ("));
+  const gstAmt = gstLine ? gstLine.price * gstLine.qty : 0;
+  const slotDisc = Math.max(0, Math.round((o.discount - (o.loyaltyDiscount ?? 0)) * 100) / 100);
+  const money = (n: number) => `₹${n.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+  const lab = "text-[10px] font-extrabold uppercase tracking-[0.14em] text-slate-500";
+  return (
+              <div className="px-8 py-6">
+                <div className="grid grid-cols-2 gap-x-8 gap-y-6">
+                  <div><p className={lab}>Customer name</p><p className="mt-1 text-[15px] text-black">{o.customerName || "Guest"}</p></div>
+                  <div><p className={lab}>Contact number</p><p className="mt-1 text-[15px] text-black">{o.customerPhone || "N/A"}</p></div>
+                  <div><p className={lab}>Address</p><p className="mt-1 text-[15px] text-black">N/A</p></div>
+                  <div><p className={lab}>Order source</p><p className="mt-1 text-[15px] text-black">{o.source}</p></div>
+                  <div>
+                    <p className={lab}>Bill type</p>
+                    <span className="mt-1.5 inline-block rounded bg-slate-100 px-2.5 py-1 text-[11px] font-extrabold uppercase tracking-wide text-slate-800">{isGst ? "GST bill" : "Non-GST bill"}</span>
+                  </div>
+                  <div><p className={lab}>Date &amp; time</p><p className="mt-1 text-[15px] text-black">{new Date(o.date).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: true, timeZone: "Asia/Kolkata" })}</p></div>
+                  {(o.loyaltyEarned ?? 0) > 0 && <div><p className={lab}>Loyalty points earned</p><p className="mt-1 text-[15px] text-black">+{o.loyaltyEarned}</p></div>}
+                  {o.memberNo && <div><p className={lab}>Membership</p><p className="mt-1 text-[15px] text-black">{o.memberNo}{o.memberPlan ? ` · ${o.memberPlan}` : ""}</p></div>}
+                  <div><p className={lab}>Payment</p><p className="mt-1 text-[15px] text-black">{o.paymentMethod === "GPAY" ? "UPI" : o.paymentMethod === "SPLIT" ? [o.splitCash ? `Cash ${money(o.splitCash)}` : "", o.splitUpi ? `UPI ${money(o.splitUpi)}` : "", o.splitCard ? `Card ${money(o.splitCard)}` : ""].filter(Boolean).join(" + ") || "Split" : o.paymentMethod === "CARD" ? "Card" : "Cash"}</p></div>
+                </div>
+
+                <p className={`${lab} mt-8 border-b border-black/10 pb-2`}>Order items</p>
+                <div className="divide-y divide-black/5">
+                  {lines.map((i) => (
+                    <div key={i.id} className="flex items-start justify-between gap-4 py-3">
+                      <p className="text-[15px] font-bold text-black">{i.name}</p>
+                      <div className="text-right">
+                        <p className="text-[15px] font-bold text-black">{money(i.price * i.qty)}</p>
+                        <p className="text-[10px] text-slate-600">{i.qty} x {money(i.price)}</p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="mt-3 space-y-2 border-t border-black/10 pt-4 text-[15px]">
+                  <div className="flex justify-between"><span className="text-slate-700">Subtotal</span><b className="text-black">{money(o.subtotal)}</b></div>
+                  {slotDisc - offerAmt > 0 && <div className="flex justify-between"><span className="text-slate-700">{o.memberNo ? `Member discount · ${o.memberPlan || "Member"}` : "Discount"}{o.discountType === "PERCENT" && o.discountValue && !offerAmt ? ` (${o.discountValue}%)` : ""}</span><b className="text-black">-{money(slotDisc - offerAmt)}</b></div>}
+                  {offerAmt > 0 && <div className="flex justify-between"><span className="text-slate-700">Additional member offer</span><b className="text-black">-{money(offerAmt)}</b></div>}
+                  {(o.loyaltyDiscount ?? 0) > 0 && <div className="flex justify-between"><span className="text-slate-700">Loyalty points used{o.loyaltyUsed ? ` (${o.loyaltyUsed} pts)` : ""}</span><b className="text-black">-{money(o.loyaltyDiscount ?? 0)}</b></div>}
+                  {o.deliveryFee > 0 && <div className="flex justify-between"><span className="text-slate-700">Delivery</span><b className="text-black">{money(o.deliveryFee)}</b></div>}
+                  {gstLine && <div className="flex justify-between"><span className="text-slate-700">{gstLine.name}</span><b className="text-black">{money(gstAmt)}</b></div>}
+                  <div className="flex items-baseline justify-between pt-2">
+                    <span className="text-[20px] font-black text-black">TOTAL</span>
+                    <span className="text-[24px] font-black text-[#C1272D]">{money(o.grandTotal)}</span>
+                  </div>
+                </div>
+              </div>
+  );
+}
 
 export default function POSBilling() {
   const [isMounted, setIsMounted] = useState(false);
@@ -317,7 +470,7 @@ export default function POSBilling() {
 
   const [activeCategory, setActiveCategory] = useState<string>("ALL");
   const [activeTab, setActiveTab] = useState<
-    "billing" | "orders" | "analytics"
+    "billing" | "orders" | "analytics" | "inventory" | "coupons" | "loyalty" | "membership" | "expenses" | "settings"
   >("billing");
   const [isOnline, setIsOnline] = useState(false);
   const [customerName, setCustomerName] = useState("");
@@ -331,20 +484,125 @@ export default function POSBilling() {
     "fixed",
   );
   const [deliveryFee, setDeliveryFee] = useState<number>(0);
-  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "GPAY">("CASH");
+  const [paymentMethod, setPaymentMethod] = useState<"CASH" | "CARD" | "GPAY" | "SPLIT">("CASH");
+  // UPI: the shop's details come from .env; the channel records how the payment reached the shop.
+  const [upiCfg, setUpiCfg] = useState<{ id: string; name: string; phone: string; minutes: number; shopName: string } | null>(null);
+  const [upiVia, setUpiVia] = useState<string>("");
+  // Shop name and phone, from Settings (used in headings and WhatsApp messages).
+  const [shopProfile, setShopProfile] = useState({ shopName: "Daddy's Home", phone: "8056642706" });
+  const [linkSent, setLinkSent] = useState(false);
+  // Split payment: any mix of cash, UPI and card that adds up to the bill.
+  const [splitCash, setSplitCash] = useState<number | "">("");
+  const [splitUpi, setSplitUpi] = useState<number | "">("");
+  const [splitCard, setSplitCard] = useState<number | "">("");
+
+  // Loyalty: the member for the phone typed in billing, points being used, gifts handed over.
+  const [loyaltyRaw, setMember] = useState<(LoyaltyLookup & { products: { id: string; name: string; category: string }[] }) | null>(null);
+  const [pointsToUse, setPointsToUse] = useState(0);
+  // The points are always chosen automatically for the bill; the cashier cannot change them.
+  const [claimedVouchers, setClaimedVouchers] = useState<string[]>([]);
+  const [enrolling, setEnrolling] = useState(false);
+  const [billOffers, setBillOffers] = useState<GiftOffer[]>([]);
+  const [addedOffers, setAddedOffers] = useState<string[]>([]);
+  const [savedLoyaltyNote, setSavedLoyaltyNote] = useState("");
+
+  const refreshMember = async (phone: string) => {
+    try {
+      setMember(await loyaltyLookupAction(phone));
+    } catch {
+      setMember(null);
+    }
+  };
+  useEffect(() => {
+    setPointsToUse(0);
+    setClaimedVouchers([]);
+    if (customerPhone.length !== 10) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setMember(null);
+      return;
+    }
+    let live = true;
+    loyaltyLookupAction(customerPhone)
+      .then((m) => live && setMember(m))
+      .catch(() => live && setMember(null));
+    return () => {
+      live = false;
+    };
+  }, [customerPhone]);
+
+  const enrolCustomer = async () => {
+    if (enrolling) return;
+    setEnrolling(true);
+    try {
+      await registerLoyaltyCustomer({ phone: customerPhone, name: customerName });
+      await refreshMember(customerPhone);
+    } catch (e) {
+      alert(e instanceof Error ? e.message : "Could not add the customer.");
+    } finally {
+      setEnrolling(false);
+    }
+  };
+
   const [cashReceived, setCashReceived] = useState<number>(0);
   const [applyGST, setApplyGST] = useState<boolean>(false);
   const [gstPercentage, setGstPercentage] = useState<number>(5);
+  const [gstInclusive, setGstInclusive] = useState<boolean>(false);
+  // Settings → Billing defaults: what each new bill starts with.
+  const billingDefaults = useRef({ gst: false, rate: 5, inclusive: false });
+  const defaultsApplied = useRef(false);
 
-  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  // The item list is remembered on this device, so the picker has items the moment the page opens.
+  const [catalog, setCatalog] = useState<CatalogItem[]>(() => {
+    try {
+      const raw = typeof window !== "undefined" ? localStorage.getItem("pos_catalog_cache") : null;
+      return raw ? (JSON.parse(raw) as CatalogItem[]) : [];
+    } catch {
+      return [];
+    }
+  });
   // Distinguishes "still loading" from "genuinely empty", so the picker never
   // flashes a misleading `No items match ""` before the fetch lands.
   const [isCatalogLoading, setIsCatalogLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [editingCatalogId, setEditingCatalogId] = useState<string | null>(null);
   const [activeInvoiceId, setActiveInvoiceId] = useState<string | null>(null);
+  const [detailOrderId, setDetailOrderId] = useState<string | null>(null);
+  // Membership: plans, members and fees (from the first load), and the member discount on the current bill.
+  const [mship, setMship] = useState<Overview>(EMPTY_OVERVIEW);
+  // Low-stock alarm switches (Settings → Alerts); off until the saved settings arrive.
+  const [alarmCfg, setAlarmCfg] = useState<AlarmCfg>({ on: false, sound: false });
+  // Settings → Programmes: which customer programmes run, and which one wins for a customer who has both.
+  const [programs, setPrograms] = useState<{ mode: "off" | "membership" | "loyalty" | "both"; priority: "membership" | "loyalty" }>({ mode: "both", priority: "membership" });
+  // Settings → Membership & loyalty switches: follow them straight away.
+  useEffect(() => {
+    const on = (e: Event) => setPrograms((e as CustomEvent<Programs>).detail);
+    window.addEventListener(PROGRAMS_EVENT, on);
+    return () => window.removeEventListener(PROGRAMS_EVENT, on);
+  }, []);
+  useEffect(() => {
+    const on = (e: Event) => setMship((d) => ({ ...d, settings: (e as CustomEvent<Overview["settings"]>).detail }));
+    window.addEventListener(MEMBER_SETTINGS_EVENT, on);
+    return () => window.removeEventListener(MEMBER_SETTINGS_EVENT, on);
+  }, []);
+  const [mshipApplied, setMshipApplied] = useState<{ memberNo: string; plan: string; pct: number; offerPct: number; fixed?: number; phone: string } | null>(null);
+  // A membership the cashier chose to activate / upgrade / renew on this bill (done when the bill is completed).
+  const [pendingEnroll, setPendingEnroll] = useState<PendingEnroll | null>(null);
+  // The cashier removed the automatic member discount for this customer: don't put it back.
+  const [mshipRemoved, setMshipRemoved] = useState<string | null>(null);
+  const [savedMembershipMsg, setSavedMembershipMsg] = useState<MemberMessage | null>(null);
 
   // Analytics filter/navigation states
+  // Expense amounts and dates, for Net Profit on the dashboard (admin only; empty for staff).
+  const [expenseRows, setExpenseRows] = useState<{ amount: number; date: string }[]>([]);
+  // Expenses added in the Expense Tracker show up in Net Profit as soon as Analytics is opened.
+  useEffect(() => {
+    if (activeTab !== "analytics") return;
+    listExpensesAction()
+      .then((rows) => setExpenseRows(rows.map((e) => ({ amount: e.amount, date: e.expense_date }))))
+      .catch(() => {});
+  }, [activeTab]);
+  // All bills / GST invoices only / Non-GST bills only (narrows every analytics number).
+  const [billTypeFilter, setBillTypeFilter] = useState<"all" | "gst" | "nongst">("all");
   const [analyticsPeriod, setAnalyticsPeriod] = useState<
     "all" | "today" | "week" | "month" | "year" | "custom"
   >("all");
@@ -417,7 +675,7 @@ export default function POSBilling() {
     setIsAuthorized(false);
   };
 
-  const selectTab = (tab: "billing" | "orders" | "analytics") => {
+  const selectTab = (tab: "billing" | "orders" | "analytics" | "inventory" | "coupons" | "loyalty" | "membership" | "expenses" | "settings") => {
     setActiveTab(tab);
     // On mobile/tablet the sidebar is an overlay — close it after navigating.
     if (typeof window !== "undefined" && window.innerWidth < 1024) {
@@ -425,29 +683,18 @@ export default function POSBilling() {
     }
   };
 
-  const fetchData = async () => {
-    setIsRefreshing(true);
-    try {
-      const productsData = await listProductsAction();
-      setCatalog(
-        productsData.map((p) => ({
-          id: p.id,
-          name: p.name,
-          desc: p.description,
-          price: p.default_price || undefined,
-        })),
-      );
-
-      const ordersData = await listOrdersAction();
-      setOrders(
-        ordersData.map((o) => {
+  // Turns the server's order rows into the list shown in Order History (also used for the saved copy).
+  const [ordersReady, setOrdersReady] = useState(false);
+  const applyOrders = (ordersData: Awaited<ReturnType<typeof listOrdersAction>>) => {
+    setOrders(
+      ordersData.map((o) => {
           let phone = o.customer_phone || "";
-          let method: "CASH" | "CARD" | "GPAY" = "CASH";
+          let method: "CASH" | "CARD" | "GPAY" | "SPLIT" = "CASH";
           if (phone.includes("_")) {
             const parts = phone.split("_");
             phone = parts[0];
             const pm = parts[1];
-            if (pm === "CARD" || pm === "GPAY") {
+            if (pm === "CARD" || pm === "GPAY" || pm === "SPLIT") {
               method = pm;
             }
           }
@@ -471,13 +718,93 @@ export default function POSBilling() {
             grandTotal: o.grand_total,
             cashReceived: o.cash_received,
             paymentMethod: method,
+            splitCash: o.split_cash ?? 0,
+            splitUpi: o.split_upi ?? 0,
+            splitCard: o.split_card ?? 0,
+            isGst: o.is_gst,
+            memberNo: o.member_no ?? null,
+            memberPlan: o.member_plan ?? null,
+            memberOfferAmount: o.member_offer_amount ?? 0,
+            refundAmount: o.refund_amount ?? 0,
+            refundedAt: o.refunded_at ?? null,
+            refundNote: o.refund_note ?? null,
+            loyaltyUsed: o.loyalty_used ?? 0,
+            loyaltyEarned: o.loyalty_earned ?? 0,
+            loyaltyDiscount: o.loyalty_discount ?? 0,
             date: o.created_at,
             status: (o.status === "COMPLETED" ? "Completed" : "Pending") as
               | "Completed"
               | "Pending",
           };
         }),
-      );
+    );
+    setOrdersReady(true);
+  };
+  // Show the last-known orders at once; the fresh list replaces them a moment later.
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("pos_orders_cache");
+      if (raw) applyOrders(JSON.parse(raw));
+    } catch {
+      /* no saved copy */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const fetchData = async () => {
+    setIsRefreshing(true);
+    try {
+      const boot = await bootstrapAction();
+      const productsData = boot.products;
+      const freshCatalog = productsData.map((p) => ({
+        id: p.id,
+        name: p.name,
+        desc: p.description,
+        imageUrl: p.image_url ?? null,
+        price: p.default_price || undefined,
+        category: p.category ?? "",
+      }));
+      setCatalog(freshCatalog);
+      try {
+        localStorage.setItem("pos_catalog_cache", JSON.stringify(freshCatalog));
+      } catch {
+        /* storage full or blocked: the list just loads fresh next time */
+      }
+
+      if (boot.upi) setUpiCfg(boot.upi);
+      if (boot.settings) seedSettings(boot.settings, boot.membership?.settings);
+      if (boot.members) setMemberPhones(boot.members);
+      if (boot.membership) setMship(boot.membership);
+      // Warm the other tabs in the background so they open instantly (these quietly do nothing for staff).
+      void prefetchLoyalty();
+      void prefetchInventory();
+      void prefetchCoupons();
+      void prefetchExpenses();
+      const p = boot.profile;
+      if (p) {
+        setShopProfile({ shopName: p.shopName, phone: p.phone });
+        setAlarmCfg({ on: p.stockAlarm !== false, sound: p.stockAlarmSound !== false });
+        setPrograms({ mode: p.programMode ?? "both", priority: p.programPriority ?? "membership" });
+        billingDefaults.current = { gst: p.defaultGst, rate: p.gstRate, inclusive: p.gstInclusive };
+        if (!defaultsApplied.current) {
+          defaultsApplied.current = true; // only the first time, so a bill in progress is never changed
+          setApplyGST(p.defaultGst);
+          setGstPercentage(p.gstRate);
+          setGstInclusive(p.gstInclusive);
+        }
+      }
+      if (boot.offers) setBillOffers(boot.offers);
+      if (boot.expenses) setExpenseRows(boot.expenses.map((e) => ({ amount: e.amount, date: e.expense_date })));
+      // Coupons are admin-managed; staff just won't get the list (billing validates server-side).
+      if (boot.coupons) setDbCoupons(boot.coupons);
+
+      const ordersData = boot.orders;
+      applyOrders(ordersData);
+      try {
+        localStorage.setItem("pos_orders_cache", JSON.stringify(ordersData));
+      } catch {
+        /* storage full or blocked: orders just load fresh next time */
+      }
     } catch (err) {
       console.error("Error refreshing data:", err);
     } finally {
@@ -533,6 +860,8 @@ export default function POSBilling() {
     grandTotal: number;
     orderSnapshot: OrderSnapshot;
   } | null>(null);
+  // Which bill the "Print Settings" dialog is open for (thermal roll / sheet, paper size).
+  const [printSettingsFor, setPrintSettingsFor] = useState<string | null>(null);
   const [promptPhone, setPromptPhone] = useState("");
   const [showPromptPhoneInput, setShowPromptPhoneInput] = useState(false);
   const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
@@ -555,27 +884,49 @@ export default function POSBilling() {
   );
 
   const [selectedCoupon, setSelectedCoupon] = useState<string>("none");
+  // Coupons come from the Coupons tab (database), not a hardcoded list.
+  const [dbCoupons, setDbCoupons] = useState<DbCoupon[]>([]);
+  const [couponInput, setCouponInput] = useState("");
+  const [couponMsg, setCouponMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [couponApplying, setCouponApplying] = useState(false);
   const coupons = [
     { code: "none", label: "No Coupon", type: "fixed", value: 0 },
-    {
-      code: "WELCOME10",
-      label: "WELCOME10 (10% Off)",
+    ...dbCoupons.map((c) => ({
+      code: c.code,
+      label: `${c.code} (${c.percent}% Off)`,
       type: "percent",
-      value: 10,
-    },
-    {
-      code: "SUPERPOS",
-      label: "SUPERPOS (₹100 Off)",
-      type: "fixed",
-      value: 100,
-    },
-    {
-      code: "FESTIVE15",
-      label: "FESTIVE15 (15% Off)",
-      type: "percent",
-      value: 15,
-    },
+      value: c.percent,
+    })),
   ];
+
+  const applyCouponCode = async () => {
+    const code = couponInput.trim();
+    if (!code || couponApplying) return;
+    const sub = items.reduce((acc, item) => acc + item.price * item.qty, 0);
+    setCouponApplying(true);
+    try {
+      const r = await validateCouponAction(code, sub, customerPhone);
+      if (r.ok) {
+        setSelectedCoupon(r.code);
+        setDiscountType("percent");
+        setDiscountValue(r.percent);
+        setCouponMsg({ ok: true, text: `${r.code} applied — ${r.percent}% off the subtotal.` });
+      } else {
+        setCouponMsg({ ok: false, text: r.reason });
+      }
+    } catch {
+      setCouponMsg({ ok: false, text: "Could not check the coupon. Try again." });
+    } finally {
+      setCouponApplying(false);
+    }
+  };
+
+  const clearCoupon = () => {
+    setSelectedCoupon("none");
+    setCouponInput("");
+    setCouponMsg(null);
+    setDiscountValue(0);
+  };
 
   const handleCouponChange = (code: string) => {
     setSelectedCoupon(code);
@@ -698,13 +1049,158 @@ export default function POSBilling() {
   };
 
   const subtotal = items.reduce((acc, item) => acc + item.price * item.qty, 0);
-  const calculatedDiscount =
+  const manualDiscount =
     discountType === "percent"
       ? subtotal * (discountValue / 100)
       : discountValue;
+  // The member discount lives in the same discount slot as coupons and the manual discount, so it can never be
+  // added on top of them; changing either one switches it off by itself.
+  const slotIsMine =
+    !!mshipApplied && selectedCoupon === "none" &&
+    (mshipApplied.fixed !== undefined ? discountType === "fixed" && discountValue === mshipApplied.fixed : discountType === "percent" && discountValue === mshipApplied.pct);
+  const memberDiscountOn = slotIsMine && mshipApplied!.phone === customerPhone;
+  // The customer's membership, found by their number. Their discount goes on the bill by itself (the cashier can remove it).
+  const [programBusy, setProgramBusy] = useState(false);
+  // Billing header switches: save the new on/off pair straight away.
+  const setProgram = async (mem: boolean, loy: boolean, priority: "membership" | "loyalty") => {
+    const mode = mem && loy ? "both" : mem ? "membership" : loy ? "loyalty" : "off";
+    const before = programs;
+    setPrograms({ mode, priority });
+    setProgramBusy(true);
+    try {
+      const saved = await unwrap(saveProgramsAction(mode, priority));
+      setPrograms(saved);
+    } catch (e) {
+      setPrograms(before);
+      alert(e instanceof Error ? e.message : "Could not change the setting.");
+    } finally {
+      setProgramBusy(false);
+    }
+  };
+  const membershipOn = programs.mode === "membership" || programs.mode === "both";
+  const loyaltyOn = programs.mode === "loyalty" || programs.mode === "both";
+  const foundMember = membershipOn && customerPhone.length === 10 ? mship.members.find((x) => x.phone === customerPhone) : undefined;
+  // One programme per customer: with both on, a customer who has both gets only the one chosen in Settings.
+  const hasMembership = !!foundMember && stateOf(foundMember) === "active";
+  const hasLoyalty = loyaltyOn && !!loyaltyRaw?.enabled && !!loyaltyRaw.customer;
+  const loyaltyBlocked = !loyaltyOn || (programs.mode === "both" && programs.priority === "membership" && hasMembership);
+  const membershipBlocked = !membershipOn || (programs.mode === "both" && programs.priority === "loyalty" && hasLoyalty);
+  const currentMember = membershipBlocked ? undefined : foundMember;
+  const member = loyaltyBlocked ? (loyaltyRaw ? { ...loyaltyRaw, enabled: false } : null) : loyaltyRaw;
+  // Plans can be limited to some categories / products: then the discount is a fixed rupee amount on those items only.
+  const catalogCategory = useMemo(() => new Map(catalog.map((c) => [c.name.trim().toLowerCase(), c.category ?? ""])), [catalog]);
+  const memberEligible = currentMember
+    ? eligibleAmount(currentMember, items.map((i) => ({ name: i.name, price: i.price, qty: i.qty })), (n) => catalogCategory.get(n.trim().toLowerCase()) ?? "")
+    : { amount: subtotal, restricted: false };
+  const foundDiscount = currentMember ? memberDiscount(currentMember, subtotal) : null;
+  const wantedDiscount = foundDiscount && !(memberEligible.restricted && memberEligible.amount <= 0) ? foundDiscount : null;
+  const slotFor = (d: { total: number }) =>
+    memberEligible.restricted ? { type: "fixed" as const, value: Math.round(memberEligible.amount * d.total) / 100 } : { type: "percent" as const, value: d.total };
+  const catalogCategories = useMemo(() => [...new Set(catalog.map((c) => c.category ?? "").filter(Boolean))].sort(), [catalog]);
+  const catalogNames = useMemo(() => [...new Set(catalog.map((c) => c.name).filter(Boolean))].sort(), [catalog]);
+  const billRows: BillRow[] = useMemo(
+    () =>
+      orders.map((o) => ({
+        id: o.id, name: o.customerName, phone: (o.customerPhone || "").replace(/\D/g, "").slice(-10), subtotal: o.subtotal, discount: o.discount,
+        completed: o.status === "Completed", date: o.date, total: o.grandTotal,
+        items: o.items.map((i) => ({ name: i.name, qty: i.qty, price: i.price })),
+        payment: o.paymentMethod === "GPAY" ? "UPI" : o.paymentMethod === "CARD" ? "Card" : o.paymentMethod === "SPLIT" ? "Split" : o.paymentMethod === "CASH" ? "Cash" : "—",
+      })),
+    [orders],
+  );
+  // Every bill with its date, for the Membership tab's own analytics (filtered there by period).
+  const memberSalesAll: DatedSalesBill[] = useMemo(
+    () =>
+      orders.map((o) => ({
+        phone: (o.customerPhone || "").replace(/\D/g, "").slice(-10), total: o.grandTotal, discount: o.discount, memberNo: o.memberNo ?? null,
+        loyaltyDiscount: o.loyaltyDiscount ?? 0, date: o.date,
+      })),
+    [orders],
+  );
+  // The membership fee chosen for this bill is charged as its own line (never discounted, never taxed).
+  const membershipFee = pendingEnroll && pendingEnroll.phone === customerPhone ? pendingEnroll.fee : 0;
+  const want = wantedDiscount ? { ...slotFor(wantedDiscount), d: wantedDiscount } : null;
+  useEffect(() => {
+    if (mshipApplied) {
+      if (!slotIsMine) {
+        // the cashier changed the discount by hand: ours is off, and stays off for this customer
+        setMshipApplied(null);
+        setMshipRemoved(customerPhone);
+        return;
+      }
+      if (mshipApplied.phone !== customerPhone || !want) {
+        // another customer, or the bill no longer qualifies: take our discount off again
+        setDiscountValue(0);
+        setMshipApplied(null);
+        return;
+      }
+      if (want.value !== discountValue || want.type !== discountType) {
+        // the items changed: keep the discount in step
+        setDiscountType(want.type);
+        setDiscountValue(want.value);
+        setMshipApplied({ ...mshipApplied, pct: want.d.total, offerPct: want.d.offerPct, fixed: want.type === "fixed" ? want.value : undefined });
+      }
+      return;
+    }
+    if (currentMember && want && subtotal > 0 && discountValue === 0 && selectedCoupon === "none" && mshipRemoved !== customerPhone) {
+      setDiscountType(want.type);
+      setDiscountValue(want.value);
+      setMshipApplied({ memberNo: currentMember.memberNo, plan: currentMember.planName, pct: want.d.total, offerPct: want.d.offerPct, fixed: want.type === "fixed" ? want.value : undefined, phone: currentMember.phone });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customerPhone, subtotal, items, discountValue, discountType, selectedCoupon, want?.value, want?.type, want?.d.total, currentMember?.id, mshipApplied, mshipRemoved]);
+  // Loyalty: the cap comes from the shop's rules; the server re-checks everything when the bill is saved.
+  const memberAvailable = member?.customer?.available ?? 0;
+  const giftPointsReserved = member?.customer
+    ? member.vouchers.filter((v) => claimedVouchers.includes(v.id)).reduce((a, v) => a + (v.pointsCost || 0), 0)
+    : 0;
+  const loyaltyCap = (() => {
+    if (!member?.customer || !member.enabled) return null;
+    const prods = member.products;
+    const lines = items
+      .filter((i) => i.name && i.price > 0)
+      .map((i) => ({ productId: prods.find((p) => p.name.toLowerCase() === i.name.toLowerCase())?.id ?? null, name: i.name, price: i.price, qty: i.qty }));
+    return redeemCap({
+      cfg: member.config,
+      items: lines,
+      catOf: (id) => prods.find((p) => p.id === id)?.category ?? "",
+      subtotal,
+      remaining: Math.max(0, subtotal - manualDiscount),
+      // points set aside for free gifts already added to this bill can't also pay for a discount
+      available: member.customer.available - giftPointsReserved,
+      couponApplied: selectedCoupon !== "none",
+      manualApplied: selectedCoupon === "none" && discountValue > 0,
+      rewardApplied: claimedVouchers.length > 0,
+    });
+  })();
+  const loyaltyPoints = loyaltyCap && loyaltyCap.maxPoints > 0 && pointsToUse >= loyaltyCap.minPoints ? Math.min(pointsToUse, loyaltyCap.maxPoints) : 0;
+  const loyaltyDiscount = member?.customer && loyaltyPoints > 0 ? pointsValue(loyaltyPoints, member.config) : 0;
+  // Automatic choice: the most points the shop's rules allow on this bill amount (the range follows the bill, so this
+  // follows it too). Nothing is chosen when the bill is too small, or when the rules don't allow points here.
+  const autoPoints = loyaltyCap && loyaltyCap.maxPoints > 0 && loyaltyCap.maxPoints >= loyaltyCap.minPoints ? loyaltyCap.maxPoints : 0;
+  useEffect(() => {
+    if (pointsToUse !== autoPoints) setPointsToUse(autoPoints);
+  }, [autoPoints, pointsToUse]);
+  const calculatedDiscount = Math.min(subtotal, manualDiscount + loyaltyDiscount);
+
+  // Bill offers (work for any customer): which ones this bill qualifies for right now.
+  const offerEntitled = (() => {
+    if (!billOffers.length) return [];
+    const lines = items
+      .filter((i) => i.name && i.price > 0 && i.desc !== "FREE GIFT")
+      .map((i) => ({ productId: catalog.find((c) => c.name.toLowerCase() === i.name.toLowerCase())?.id ?? null, name: i.name, price: i.price, qty: i.qty }));
+    const paid = Math.max(0, subtotal - calculatedDiscount);
+    return offerEntitlements(billOffers, lines, paid, Date.now(), !!member?.customer);
+  })();
   const afterDiscount = Math.max(0, subtotal - calculatedDiscount);
-  const gstAmount = applyGST ? afterDiscount * (gstPercentage / 100) : 0;
-  const grandTotal = afterDiscount + gstAmount + deliveryFee;
+  // Exclusive: GST is added on top. Inclusive: the prices already contain it, so it is only shown.
+  const gstAmount = applyGST
+    ? gstInclusive
+      ? Math.round((afterDiscount - afterDiscount / (1 + gstPercentage / 100)) * 100) / 100
+      : afterDiscount * (gstPercentage / 100)
+    : 0;
+  const taxableBase = applyGST && gstInclusive ? afterDiscount - gstAmount : afterDiscount;
+  const grandTotal = afterDiscount + (gstInclusive ? 0 : gstAmount) + deliveryFee + membershipFee;
 
   const randomInvoiceSuffix = () => {
     const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
@@ -745,7 +1241,15 @@ export default function POSBilling() {
     gstPercentage: number;
     gstAmount: number;
     grandTotal: number;
-    paymentMethod?: "CASH" | "CARD" | "GPAY";
+    paymentMethod?: "CASH" | "CARD" | "GPAY" | "SPLIT";
+    // For the "Bill Generated" receipt
+    deliveryFee?: number;
+    cashReceived?: number;
+    splitCash?: number;
+    splitUpi?: number;
+    splitCard?: number;
+    upiChannel?: string | null;
+    soldItems?: { name: string; qty: number; price: number; free: boolean }[];
   };
 
   // Validates the current cart, writes the order to the database, updates local
@@ -758,12 +1262,38 @@ export default function POSBilling() {
         !i.name ||
         i.name.trim() === "" ||
         i.price === undefined ||
-        i.price <= 0,
+        (i.price <= 0 && i.desc !== "FREE GIFT"),
     );
     if (hasInvalidItem || items.length === 0) {
       alert(
         "Please ensure all items have a valid name and a price greater than 0. Remove any empty rows before proceeding.",
       );
+      return null;
+    }
+
+    if (paymentMethod === "SPLIT") {
+      const parts = [Number(splitCash) || 0, Number(splitUpi) || 0, Number(splitCard) || 0];
+      if (parts.filter((n) => n > 0).length < 2) {
+        alert("Split payment: enter amounts for at least two of cash, UPI and card.");
+        return null;
+      }
+      if (Math.abs(parts[0] + parts[1] + parts[2] - grandTotal) > 0.009) {
+        alert(`Split payment: the parts add up to ₹${(parts[0] + parts[1] + parts[2]).toFixed(2)} but the bill is ₹${grandTotal.toFixed(2)}.`);
+        return null;
+      }
+    }
+
+    // Points used plus points set aside for gifts can't be more than the member has.
+    if (member?.customer && loyaltyPoints + giftPointsReserved > member.customer.available) {
+      alert(`This bill uses ${loyaltyPoints + giftPointsReserved} loyalty points (discount + gifts) but ${member.customer.name || "the customer"} has only ${member.customer.available}.`);
+      return null;
+    }
+
+    // A free offer gift only stays if the bill still qualifies for it (the bill may have changed since it was added).
+    const stillEntitled = new Set(offerEntitled.map((e) => e.key));
+    const lostOffer = addedOffers.find((k) => !stillEntitled.has(k));
+    if (lostOffer) {
+      alert("This bill no longer qualifies for the free gift offer that was added. Remove the free item or restore the bill.");
       return null;
     }
 
@@ -781,10 +1311,31 @@ export default function POSBilling() {
       gstAmount,
       grandTotal,
       paymentMethod,
+      deliveryFee,
+      cashReceived: paymentMethod === "CASH" ? cashReceived : paymentMethod === "SPLIT" ? Number(splitCash) || 0 : grandTotal,
+      splitCash: paymentMethod === "SPLIT" ? Number(splitCash) || 0 : 0,
+      splitUpi: paymentMethod === "SPLIT" ? Number(splitUpi) || 0 : 0,
+      splitCard: paymentMethod === "SPLIT" ? Number(splitCard) || 0 : 0,
+      upiChannel: paymentMethod === "GPAY" || (paymentMethod === "SPLIT" && Number(splitUpi) > 0) ? upiVia || defaultUpiVia : null,
+      soldItems: items.map((i) => ({ name: i.name, qty: i.qty, price: i.price, free: i.desc === "FREE GIFT" })),
     };
 
     const phoneToSave = customerPhone ? `${customerPhone}_${paymentMethod}` : `_${paymentMethod}`;
-    const actualCashReceived = paymentMethod === "CASH" ? cashReceived : grandTotal;
+    const actualCashReceived = paymentMethod === "CASH" ? cashReceived : paymentMethod === "SPLIT" ? Number(splitCash) || 0 : grandTotal;
+
+    // The subtotal may have changed since the coupon was applied — check it again.
+    const couponUsed = selectedCoupon !== "none" ? selectedCoupon : null;
+    if (couponUsed) {
+      const check = await validateCouponAction(couponUsed, subtotal, customerPhone);
+      if (!check.ok) {
+        alert(check.reason);
+        return null;
+      }
+    }
+
+    // A membership chosen on this bill: its fee is in the total; the membership itself is created once the bill is saved.
+    const enroll = pendingEnroll && pendingEnroll.phone === customerPhone ? pendingEnroll : null;
+    const enrollLabel = enroll ? (enroll.kind === "upgrade" ? `Upgraded to ${enroll.planName}` : `${enroll.planName} ${enroll.kind === "activate" ? "activated" : "renewed"}`) : null;
 
     try {
       await createOrderAction({
@@ -801,6 +1352,20 @@ export default function POSBilling() {
         grand_total: grandTotal,
         cash_received: actualCashReceived,
         created_at: createdAt,
+        is_gst: applyGST,
+        gst_inclusive: applyGST && gstInclusive,
+        gst_percent: applyGST ? gstPercentage : 0,
+        gst_amount: applyGST ? gstAmount : 0,
+        member_no: memberDiscountOn ? mshipApplied!.memberNo : null,
+        member_plan: memberDiscountOn ? mshipApplied!.plan : null,
+        membership_fee: membershipFee,
+        member_event: enrollLabel,
+        member_offer: memberDiscountOn && currentMember ? liveOffer(currentMember) || null : null,
+        member_offer_amount: memberDiscountOn ? Math.round(memberEligible.amount * mshipApplied!.offerPct) / 100 : 0,
+        upi_channel: paymentMethod === "GPAY" || (paymentMethod === "SPLIT" && Number(splitUpi) > 0) ? upiVia || defaultUpiVia : null,
+        split_cash: paymentMethod === "SPLIT" ? Number(splitCash) || 0 : 0,
+        split_upi: paymentMethod === "SPLIT" ? Number(splitUpi) || 0 : 0,
+        split_card: paymentMethod === "SPLIT" ? Number(splitCard) || 0 : 0,
         order_items: [
           ...itemsToSave.map((i) => ({
             snapshot_name: i.name,
@@ -811,7 +1376,7 @@ export default function POSBilling() {
           ...(applyGST && gstAmount > 0
             ? [
                 {
-                  snapshot_name: `GST (${gstPercentage}%)`,
+                  snapshot_name: `GST (${gstPercentage}%${gstInclusive ? " incl." : ""})`,
                   snapshot_desc: "",
                   snapshot_price: gstAmount,
                   quantity: 1,
@@ -825,6 +1390,40 @@ export default function POSBilling() {
       alert("Could not save this order. Please check your connection and try again.");
       return null;
     }
+    if (addedOffers.length > 0) {
+      recordOffersGivenAction(
+        offerEntitled.filter((e) => addedOffers.includes(e.key)).map((e) => ({ offerId: e.key.replace(/^offer:/, ""), qty: e.qty })),
+      ).catch(() => {});
+    }
+    let settledNow: { earned: number; used: number } | null = null;
+    if (member?.customer) {
+      const settled = await loyaltySettleAction({
+        orderId: newOrderId,
+        phone: customerPhone,
+        pointsUsed: loyaltyPoints,
+        voucherIds: claimedVouchers,
+      }).catch(() => null);
+      settledNow = settled ? { earned: settled.earned, used: settled.used } : null;
+      if (settled && settled.earned > 0) {
+        setSavedLoyaltyNote(`${member.customer.name || "Customer"} earned ${settled.earned} points · balance ${settled.balance}`);
+      }
+    }
+    if (enroll) {
+      try {
+        const r = await unwrap(enrollFromBillingAction({ kind: enroll.kind, planId: enroll.planId, phone: customerPhone, name: (customerName || enroll.name).trim(), source: enroll.source }));
+        setMship((d) => applyResult(d, r));
+        attachMemberToOrderAction(newOrderId, r.member.memberNo).catch(() => {});
+        setSavedMembershipMsg(r.message ?? null);
+        setSavedLoyaltyNote((n) => `${n ? n + " · " : ""}Membership: ${r.label} · ${r.member.memberNo}`);
+      } catch (e) {
+        alert(`The bill was saved, but the membership could not be set up: ${e instanceof Error ? e.message : "unknown error"}. You can do it from the Membership screen.`);
+      }
+    }
+    if (couponUsed) {
+      redeemCouponAction(couponUsed)
+        .then(() => listCouponsAction().then(setDbCoupons))
+        .catch(() => {});
+    }
 
     const newOrder: CompletedOrder = {
       id: newOrderId,
@@ -837,7 +1436,7 @@ export default function POSBilling() {
           ? [
               {
                 id: Math.random().toString(),
-                name: `GST (${gstPercentage}%)`,
+                name: `GST (${gstPercentage}%${gstInclusive ? " incl." : ""})`,
                 desc: "",
                 price: gstAmount,
                 qty: 1,
@@ -853,6 +1452,12 @@ export default function POSBilling() {
       grandTotal,
       cashReceived: actualCashReceived,
       paymentMethod,
+      memberNo: memberDiscountOn ? mshipApplied!.memberNo : null,
+      memberPlan: memberDiscountOn ? mshipApplied!.plan : null,
+      memberOfferAmount: memberDiscountOn ? Math.round(memberEligible.amount * mshipApplied!.offerPct) / 100 : 0,
+      loyaltyUsed: settledNow?.used ?? 0,
+      loyaltyEarned: settledNow?.earned ?? 0,
+      loyaltyDiscount: settledNow && settledNow.used > 0 ? loyaltyDiscount : 0,
       date: createdAt,
       status: "Completed",
     };
@@ -867,11 +1472,124 @@ export default function POSBilling() {
     setDeliveryFee(0);
     setCashReceived(0);
     setPaymentMethod("CASH");
-    setApplyGST(false);
-    setGstPercentage(5);
+    setApplyGST(billingDefaults.current.gst);
+    setGstPercentage(billingDefaults.current.rate);
     setSelectedCoupon("none");
+    setCouponInput("");
+    setCouponMsg(null);
+    setMshipApplied(null);
+    setPendingEnroll(null);
+    setMshipRemoved(null);
+    setUpiVia("");
+    setLinkSent(false);
+    setPointsToUse(0);
+    setClaimedVouchers([]);
+    setMember(null);
+    setSplitCash("");
+    setSplitUpi("");
+    setSplitCard("");
+    setAddedOffers([]);
+    setGstInclusive(billingDefaults.current.inclusive);
 
     return snapshot;
+  };
+
+  // Phone suggestions: matching numbers from loyalty members and earlier bills.
+  const [phoneSuggestions, setPhoneSuggestions] = useState<
+    { phone: string; name: string; source: "loyalty" | "bill"; points: number | null }[]
+  >([]);
+  const [showPhoneSuggestions, setShowPhoneSuggestions] = useState(false);
+  const [suggestIndex, setSuggestIndex] = useState(-1);
+  const phoneTypedRef = useRef(false); // only suggest while the user is typing, not after a pick
+  // Loyalty members, loaded once at start; with the bills already on the page this lets numbers match instantly.
+  const [memberPhones, setMemberPhones] = useState<{ phone: string; name: string; source: "loyalty" | "bill"; points: number | null }[] | null>(null);
+
+  useEffect(() => {
+    if (!phoneTypedRef.current || customerPhone.length < 2 || customerPhone.length >= 10) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setPhoneSuggestions([]);
+      return;
+    }
+    const q = customerPhone;
+    // Instant, in the browser: every loyalty member and every earlier bill whose number contains what was typed.
+    const pool = new Map<string, { phone: string; name: string; source: "loyalty" | "bill"; points: number | null }>();
+    for (const m of memberPhones ?? []) if (m.phone.includes(q)) pool.set(m.phone, m);
+    for (const o of orders) {
+      const ph = (o.customerPhone || "").replace(/\D/g, "").slice(-10);
+      if (ph.length !== 10 || !ph.includes(q)) continue;
+      const name = o.customerName && o.customerName !== "Guest" ? o.customerName : "";
+      const ex = pool.get(ph);
+      if (ex) { if (!ex.name && name) pool.set(ph, { ...ex, name }); continue; }
+      pool.set(ph, { phone: ph, name, source: "bill", points: null });
+    }
+    const local = [...pool.values()]
+      .sort((a, b) => Number(b.phone.startsWith(q)) - Number(a.phone.startsWith(q)) || a.phone.localeCompare(b.phone))
+      .slice(0, 30);
+    if (memberPhones || local.length) {
+      setPhoneSuggestions(local);
+      setSuggestIndex(-1);
+      return;
+    }
+    // Members not loaded yet and nothing on this page matches: ask the server.
+    let live = true;
+    const t = setTimeout(() => {
+      suggestCustomersAction(q)
+        .then((r) => {
+          if (!live) return;
+          setPhoneSuggestions(r);
+          setSuggestIndex(-1);
+        })
+        .catch(() => live && setPhoneSuggestions([]));
+    }, 120);
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [customerPhone, memberPhones, orders]);
+
+  const pickSuggestion = (s: { phone: string; name: string }) => {
+    phoneTypedRef.current = false;
+    setCustomerPhone(s.phone);
+    // Fill the name from the saved customer, but never overwrite one already typed for this bill.
+    if (s.name) setCustomerName(s.name);
+    setPhoneSuggestions([]);
+    setShowPhoneSuggestions(false);
+  };
+
+  const [isSendingPayLink, setIsSendingPayLink] = useState(false);
+  const defaultUpiVia = linkSent ? "whatsapp_link" : "counter_qr";
+
+  // WhatsApp message with the amount, the UPI ID and a link to the payment page (QR + "open my UPI app").
+  const sendPayLink = async () => {
+    const cleanPhone = customerPhone.replace(/\D/g, "").slice(0, 10);
+    if (cleanPhone.length !== 10 || isSendingPayLink) return;
+    const w = window.open("about:blank", "_blank"); // opened first so the browser doesn't block it
+    setIsSendingPayLink(true);
+    try {
+      const d = await createPayLinkAction(grandTotal, customerName);
+      if (!d.ok) throw new Error(d.error);
+      const amt = `₹${grandTotal.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(grandTotal) ? 0 : 2, maximumFractionDigits: 2 })}`;
+      const text = [
+        `Hi ${(customerName || "there").split(" ")[0]}! Your bill at ${d.shopName} is ${amt}.`,
+        "",
+        `Pay by UPI: ${d.url}`,
+        `Pay to: ${d.upiName}`,
+        `UPI ID: ${d.upiId}`,
+        ...(d.upiPhone ? [`GPay number: ${d.upiPhone.slice(0, 5)} ${d.upiPhone.slice(5)}`] : []),
+        `Amount: ${amt}`,
+        "",
+        "After paying, please show the confirmation at the counter.",
+      ].join("\n");
+      const url = `https://api.whatsapp.com/send/?phone=91${cleanPhone}&text=${encodeURIComponent(text)}`;
+      if (w) w.location.href = url;
+      else window.location.href = url;
+      setLinkSent(true); // if they then pay, it is recorded as paid through the WhatsApp link
+    } catch (e) {
+      w?.close();
+      alert(e instanceof Error ? e.message : "Couldn't make the payment link.");
+    } finally {
+      setIsSendingPayLink(false);
+    }
   };
 
   // Helper to send formatted WhatsApp invoice message to a designated phone number
@@ -890,7 +1608,7 @@ export default function POSBilling() {
     const moneyEmoji = String.fromCodePoint(0x1f4b0);
     const receiptEmoji = String.fromCodePoint(0x1f4e6);
 
-    let message = `${shopEmoji} *Daddy's Home* ${shopEmoji}\n\n`;
+    let message = `${shopEmoji} *${shopProfile.shopName}* ${shopEmoji}\n\n`;
     message += `${checkEmoji} Here are your invoice details!\n\n`;
 
     message += `*Subtotal:* ₹${snap.subtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}\n`;
@@ -905,7 +1623,7 @@ export default function POSBilling() {
     
     if (snap.paymentMethod) {
       const modeEmoji = snap.paymentMethod === "CASH" ? "💵" : snap.paymentMethod === "CARD" ? "💳" : "📱";
-      const modeText = snap.paymentMethod === "GPAY" ? "GPay (UPI)" : snap.paymentMethod === "CARD" ? "Card" : "Cash";
+      const modeText = snap.paymentMethod === "GPAY" ? "UPI" : snap.paymentMethod === "CARD" ? "Card" : snap.paymentMethod === "SPLIT" ? "Split" : "Cash";
       message += `${modeEmoji} *Payment Mode:* ${modeText}\n`;
     }
     message += `\n${receiptEmoji} View and download your detailed digital receipt here:\n${invoiceUrl}`;
@@ -1012,7 +1730,10 @@ export default function POSBilling() {
   // Real-time analytics derived from orders with period filtering
   const now = new Date();
 
+  // The saved flag decides; bills without one (before migration 0010) are recognised by their GST line.
+  const isGstOrder = (o: CompletedOrder) => (o.isGst !== undefined ? o.isGst : o.items.some((i) => i.name.startsWith("GST (")));
   const analyticsFilteredOrders = orders.filter((o) => {
+    if (billTypeFilter !== "all" && (billTypeFilter === "gst") !== isGstOrder(o)) return false;
     if (
       analyticsSearchPhone &&
       !o.customerPhone.includes(analyticsSearchPhone)
@@ -1071,6 +1792,31 @@ export default function POSBilling() {
   const avgOrderValue =
     totalOrdersCount > 0 ? totalRevenueAmount / totalOrdersCount : 0;
 
+  // Expenses in the same window as the dashboard period; Net Profit = revenue minus expenses.
+  const analyticsExpensesTotal = expenseRows
+    .filter((e) => {
+      const d = new Date(`${e.date}T00:00:00`);
+      const n = new Date();
+      if (analyticsPeriod === "today") return d.toDateString() === n.toDateString();
+      if (analyticsPeriod === "week") {
+        const start = new Date(n);
+        const dow = start.getDay();
+        start.setDate(start.getDate() + (dow === 0 ? -6 : 1 - dow));
+        start.setHours(0, 0, 0, 0);
+        return d >= start;
+      }
+      if (analyticsPeriod === "month") return d.getMonth() === n.getMonth() && d.getFullYear() === n.getFullYear();
+      if (analyticsPeriod === "year") return d.getFullYear() === n.getFullYear();
+      if (analyticsPeriod === "custom") {
+        const st = analyticsStartDate ? new Date(`${analyticsStartDate}T00:00:00`) : null;
+        const en = analyticsEndDate ? new Date(`${analyticsEndDate}T23:59:59.999`) : null;
+        return (!st || d >= st) && (!en || d <= en);
+      }
+      return true;
+    })
+    .reduce((acc, e) => acc + e.amount, 0);
+  const netProfitAmount = totalRevenueAmount - analyticsExpensesTotal;
+
   // Split channels
   const onlineOrders = analyticsFilteredOrders.filter(
     (o) => o.source === "ONLINE",
@@ -1086,6 +1832,28 @@ export default function POSBilling() {
   const offlineRevenue = analyticsFilteredOrders
     .filter((o) => o.source === "OFFLINE")
     .reduce((acc, o) => acc + o.grandTotal, 0);
+
+
+  // GST invoices vs non-GST bills
+  const gstOrdersList = analyticsFilteredOrders.filter(isGstOrder);
+  const gstSalesAmount = gstOrdersList.reduce((acc, o) => acc + o.grandTotal, 0);
+  const nonGstOrdersList = analyticsFilteredOrders.filter((o) => !isGstOrder(o));
+  const nonGstSalesAmount = nonGstOrdersList.reduce((acc, o) => acc + o.grandTotal, 0);
+
+  // Money received by way of payment. A split bill's parts are counted in the Cash / GPay / Card boxes;
+  // the Split box shows how much of the sales came from split bills.
+  const payOf = (o: CompletedOrder) => o.paymentMethod ?? "CASH";
+  const splitOrdersList = analyticsFilteredOrders.filter((o) => payOf(o) === "SPLIT");
+  const sumSplit = (k: "splitCash" | "splitUpi" | "splitCard") => splitOrdersList.reduce((a, o) => a + (o[k] ?? 0), 0);
+  const cashOrdersList = analyticsFilteredOrders.filter((o) => payOf(o) === "CASH");
+  const gpayOrdersList = analyticsFilteredOrders.filter((o) => payOf(o) === "GPAY");
+  const cardOrdersList = analyticsFilteredOrders.filter((o) => payOf(o) === "CARD");
+  const cashReceivedTotal = cashOrdersList.reduce((a, o) => a + o.grandTotal, 0) + sumSplit("splitCash");
+  const gpayReceivedTotal = gpayOrdersList.reduce((a, o) => a + o.grandTotal, 0) + sumSplit("splitUpi");
+  const cardReceivedTotal = cardOrdersList.reduce((a, o) => a + o.grandTotal, 0) + sumSplit("splitCard");
+  const splitReceivedTotal = splitOrdersList.reduce((a, o) => a + o.grandTotal, 0);
+  const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  const inr2 = (n: number) => n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   // Top items by revenue in analyticsFilteredOrders
   const itemSales: Record<
@@ -1288,8 +2056,8 @@ export default function POSBilling() {
           
           {/* Left Side Branding */}
           <div className="w-full lg:w-1/2 flex flex-col items-center lg:items-start text-center lg:text-left">
-            <div className="w-24 h-24 bg-white/5 backdrop-blur-xl rounded-3xl p-4 border border-white/10 shadow-2xl mb-8 group hover:scale-105 transition-transform duration-500">
-              <img src="/logo.jpg" alt="Logo" className="w-full h-full object-contain drop-shadow-lg group-hover:rotate-12 transition-transform duration-500" />
+            <div className="w-24 h-24 bg-white/5 backdrop-blur-xl rounded-3xl overflow-hidden border border-white/10 shadow-2xl mb-8 group hover:scale-105 transition-transform duration-500">
+              <img src="/logo.png" alt="Logo" className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-500" />
             </div>
             <div className="inline-flex items-center gap-2 px-4 py-2 bg-white/5 border border-white/10 rounded-full mb-6 backdrop-blur-md">
               <span className="w-2 h-2 rounded-full bg-[#C1272D] animate-pulse" />
@@ -1535,7 +2303,7 @@ export default function POSBilling() {
     const moneyEmoji = String.fromCodePoint(0x1F4B0);
     const receiptEmoji = String.fromCodePoint(0x1F4E6);
 
-    let message = `${shopEmoji} *Daddy's Home* ${shopEmoji}\n\n`;
+    let message = `${shopEmoji} *${shopProfile.shopName}* ${shopEmoji}\n\n`;
     message += `${checkEmoji} Here are your invoice details!\n\n`;
     
     message += `*Subtotal:* ₹${order.subtotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}\n`;
@@ -1655,23 +2423,23 @@ export default function POSBilling() {
           transitioned width/transform here can stall and leave the panel stuck
           off-screen). On desktop it keeps the smooth collapse. */}
       <aside
-        className={`fixed lg:sticky top-0 bottom-0 left-0 z-40 h-screen shrink-0 overflow-hidden bg-[#0F0F0F] text-[#FFFFFF] flex flex-col justify-between shadow-xl w-64 border-r border-white/10 lg:transition-all lg:duration-300 lg:ease-in-out ${isSidebarOpen ? "translate-x-0 lg:w-64" : "-translate-x-full lg:w-0 lg:border-r-0 lg:translate-x-0"}`}
+        className={`fixed lg:sticky top-0 bottom-0 left-0 z-40 h-dvh shrink-0 overflow-hidden bg-[#0F0F0F] text-[#FFFFFF] flex flex-col justify-between shadow-xl w-64 border-r border-white/10 lg:transition-all lg:duration-300 lg:ease-in-out ${isSidebarOpen ? "translate-x-0 lg:w-64" : "-translate-x-full lg:w-0 lg:border-r-0 lg:translate-x-0"}`}
       >
         <div className="w-64 flex flex-col justify-between h-full shrink-0 overflow-hidden relative">
-          <div className="flex flex-col">
+          <div className="flex flex-col flex-1 min-h-0 overflow-y-auto overscroll-contain [-webkit-overflow-scrolling:touch] [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,.25)_transparent]">
             {/* Header branding */}
             <div className="p-6 border-b border-white/10 flex items-center justify-between gap-3">
               <div className="flex items-center gap-3">
                 <div className="w-12 h-12 bg-[#1A1A1A] border border-white/10 rounded-xl flex items-center justify-center overflow-hidden shrink-0">
                   <img
-                    src="/logo.jpg"
+                    src="/logo.png"
                     alt="Logo"
                     className="w-full h-full object-cover"
                   />
                 </div>
                 <div>
                   <span className="font-black text-sm tracking-tight text-[#FFFFFF] block ">
-                    Daddy's Home
+                    {shopProfile.shopName}
                   </span>
                 </div>
               </div>
@@ -1713,6 +2481,17 @@ export default function POSBilling() {
                     Order History
                   </button>
                   <button
+                    onClick={() => selectTab("inventory")}
+                    className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer ${
+                      activeTab === "inventory"
+                        ? "bg-[#FFFFFF] text-[#C1272D] shadow-lg scale-102"
+                        : "text-white font-bold hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    <Package className="w-5 h-5" />
+                    Inventory
+                  </button>
+                  <button
                     onClick={() => selectTab("analytics")}
                     className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer ${
                       activeTab === "analytics"
@@ -1723,7 +2502,64 @@ export default function POSBilling() {
                     <BarChart2 className="w-5 h-5" />
                     Analytics Dashboard
                   </button>
+                  <button
+                    onClick={() => selectTab("expenses")}
+                    className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer ${
+                      activeTab === "expenses"
+                        ? "bg-[#FFFFFF] text-[#C1272D] shadow-lg scale-102"
+                        : "text-white font-bold hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    <IndianRupee className="w-5 h-5" />
+                    Expense Tracker
+                  </button>
+                  <button
+                    onClick={() => selectTab("coupons")}
+                    className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer ${
+                      activeTab === "coupons"
+                        ? "bg-[#FFFFFF] text-[#C1272D] shadow-lg scale-102"
+                        : "text-white font-bold hover:bg-white/10 hover:text-white"
+                    }`}
+                  >
+                    <Percent className="w-5 h-5" />
+                    Coupons
+                  </button>
                 </>
+              )}
+              <button
+                onClick={() => selectTab("loyalty")}
+                className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer ${
+                  activeTab === "loyalty"
+                    ? "bg-[#FFFFFF] text-[#C1272D] shadow-lg scale-102"
+                    : "text-white font-bold hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <Star className="w-5 h-5" />
+                Loyalty
+              </button>
+              <button
+                onClick={() => selectTab("membership")}
+                className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer ${
+                  activeTab === "membership"
+                    ? "bg-[#FFFFFF] text-[#C1272D] shadow-lg scale-102"
+                    : "text-white font-bold hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <IdCard className="w-5 h-5" />
+                Membership
+              </button>
+              {role === 'admin' && (
+                <button
+                  onClick={() => selectTab("settings")}
+                  className={`w-full flex items-center gap-4 px-4 py-3.5 rounded-xl font-bold text-xs uppercase tracking-wider transition-all cursor-pointer ${
+                    activeTab === "settings"
+                      ? "bg-[#FFFFFF] text-[#C1272D] shadow-lg scale-102"
+                      : "text-white font-bold hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <SettingsIcon className="w-5 h-5" />
+                  Settings
+                </button>
               )}
 
               <div className="pt-4 border-t border-white/10 mt-4">
@@ -1739,7 +2575,7 @@ export default function POSBilling() {
           </div>
 
           {/* Footer branding */}
-          <div className="p-6 border-t border-white/10 flex items-center justify-start gap-4">
+          <div className="px-4 py-2.5 shrink-0 border-t border-white/10 bg-[#0F0F0F] flex items-center justify-start gap-4">
             <div className="w-8 h-8 rounded-full border border-white/20 flex items-center justify-center bg-[#C1272D] shrink-0">
               <span className="text-white font-bold text-sm">U</span>
             </div>
@@ -1766,7 +2602,7 @@ export default function POSBilling() {
             </button>
             <div>
               <h1 className="text-lg font-black text-[#000000] tracking-tight ">
-                Daddy's Home
+                {shopProfile.shopName}
               </h1>
             </div>
             <InstallAppButton />
@@ -1808,6 +2644,36 @@ export default function POSBilling() {
                   </p>
                 </div>
               </div>
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {([["Membership", membershipOn], ["Loyalty", loyaltyOn]] as const).map(([label, on]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    role="switch"
+                    aria-checked={on}
+                    disabled={role !== "admin" || programBusy}
+                    onClick={() => setProgram(label === "Membership" ? !on : membershipOn, label === "Loyalty" ? !on : loyaltyOn, programs.priority)}
+                    title={role === "admin" ? `Tap to turn ${label.toLowerCase()} ${on ? "off" : "on"}` : "Only the admin can change this"}
+                    className={`flex items-center gap-2.5 rounded-full border py-1.5 pl-4 pr-1.5 text-[12px] font-black uppercase tracking-wider transition enabled:cursor-pointer disabled:cursor-default ${on ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-black/10 bg-slate-100 text-slate-500"} ${programBusy ? "opacity-60" : ""}`}
+                  >
+                    {label} {on ? "on" : "off"}
+                    <span className={`relative h-6 w-11 rounded-full transition-colors ${on ? "bg-emerald-500" : "bg-slate-300"}`}>
+                      <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${on ? "left-[22px]" : "left-0.5"}`} />
+                    </span>
+                  </button>
+                ))}
+                {programs.mode === "both" && (
+                  <button
+                    type="button"
+                    disabled={role !== "admin" || programBusy}
+                    onClick={() => setProgram(true, true, programs.priority === "membership" ? "loyalty" : "membership")}
+                    title={role === "admin" ? "A customer gets only one programme on a bill. Tap to switch which one comes first." : "A customer gets only one programme on a bill"}
+                    className="rounded-full border border-black/10 bg-white px-4 py-2 text-[11.5px] font-bold uppercase tracking-wider text-slate-600 transition enabled:cursor-pointer enabled:hover:bg-slate-50"
+                  >
+                    1 per customer · {programs.priority} first{role === "admin" && " ⇄"}
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Grid Layout */}
@@ -1815,7 +2681,7 @@ export default function POSBilling() {
               {/* Left Column */}
               <div className="w-full lg:w-[60%] xl:w-[65%] flex flex-col gap-6 h-auto lg:h-full">
                 {/* Customer Details */}
-                <div className="flex-shrink-0 bg-white border border-black/10 rounded-xl p-4 sm:p-6 shadow-sm hover:shadow-[0_8px_30px_rgb(0,0,0,0.06)] transition-all duration-300 relative overflow-hidden group">
+                <div className="flex-shrink-0 bg-white border border-black/10 rounded-xl p-4 sm:p-6 shadow-sm hover:shadow-[0_8px_30px_rgb(0,0,0,0.06)] transition-all duration-300 relative z-20 group">
                   <h2 className="text-base font-black flex items-center gap-3 text-[#000000] mb-6 tracking-tight">
                     <User className="w-4 h-4 text-[#C1272D]" />
                     Customer Details
@@ -1838,20 +2704,119 @@ export default function POSBilling() {
                       <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-[0.15em] mb-2">
                         Mobile Number (WhatsApp)
                       </label>
-                      <input
-                        type="tel"
-                        placeholder="Enter 10-digit number"
-                        maxLength={10}
-                        className="w-full bg-[#FFFFFF]/40 border border-black/10 hover:border-black/10 focus:border-[#C1272D] focus:bg-white rounded-lg px-4 py-2.5 text-[#000000] text-sm font-semibold focus:outline-none transition-colors placeholder:text-[#000000] placeholder:font-normal shadow-sm"
-                        value={customerPhone}
-                        onChange={(e) =>
-                          setCustomerPhone(
-                            e.target.value.replace(/\D/g, "").slice(0, 10),
-                          )
-                        }
-                      />
+                      <div className="relative">
+                        <input
+                          type="tel"
+                          placeholder="Enter 10-digit number"
+                          maxLength={10}
+                          autoComplete="off"
+                          className="w-full bg-[#FFFFFF]/40 border border-black/10 hover:border-black/10 focus:border-[#C1272D] focus:bg-white rounded-lg px-4 py-2.5 text-[#000000] text-sm font-semibold focus:outline-none transition-colors placeholder:text-[#000000] placeholder:font-normal shadow-sm"
+                          value={customerPhone}
+                          onFocus={() => setShowPhoneSuggestions(true)}
+                          onBlur={() => setTimeout(() => setShowPhoneSuggestions(false), 150)}
+                          onChange={(e) => {
+                            phoneTypedRef.current = true;
+                            setShowPhoneSuggestions(true);
+                            setCustomerPhone(e.target.value.replace(/\D/g, "").slice(0, 10));
+                          }}
+                          onKeyDown={(e) => {
+                            if (!showPhoneSuggestions || phoneSuggestions.length === 0) return;
+                            if (e.key === "ArrowDown") {
+                              e.preventDefault();
+                              setSuggestIndex((i) => Math.min(phoneSuggestions.length - 1, i + 1));
+                            } else if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              setSuggestIndex((i) => Math.max(0, i - 1));
+                            } else if (e.key === "Enter" && suggestIndex >= 0) {
+                              e.preventDefault();
+                              pickSuggestion(phoneSuggestions[suggestIndex]);
+                            } else if (e.key === "Escape") {
+                              setShowPhoneSuggestions(false);
+                            }
+                          }}
+                        />
+                        {showPhoneSuggestions && phoneSuggestions.length > 0 && (
+                          <ul className="absolute z-30 left-0 right-0 mt-1 bg-white border border-black/10 rounded-lg shadow-lg overflow-hidden max-h-64 overflow-y-auto">
+                            {phoneSuggestions.map((s, i) => (
+                              <li key={s.phone}>
+                                <button
+                                  type="button"
+                                  onMouseDown={(e) => e.preventDefault()}
+                                  onClick={() => pickSuggestion(s)}
+                                  className={`w-full flex items-center justify-between gap-3 px-3 py-2 text-left cursor-pointer ${i === suggestIndex ? "bg-[#C1272D]/10" : "hover:bg-[#FAF7F2]"}`}
+                                >
+                                  <span className="min-w-0">
+                                    <span className="block text-sm font-bold text-black tracking-wide">
+                                      {(() => {
+                                        const at = s.phone.indexOf(customerPhone);
+                                        return at < 0 || !customerPhone ? (
+                                          s.phone
+                                        ) : (
+                                          <>
+                                            {s.phone.slice(0, at)}
+                                            <span className="text-[#C1272D]">{customerPhone}</span>
+                                            {s.phone.slice(at + customerPhone.length)}
+                                          </>
+                                        );
+                                      })()}
+                                    </span>
+                                    <span className="block text-[11px] font-semibold text-black/60 truncate">
+                                      {s.name || "No name saved"}
+                                    </span>
+                                  </span>
+                                  <span
+                                    className={`shrink-0 text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded border ${s.source === "loyalty" ? "text-emerald-700 bg-emerald-50 border-emerald-200" : "text-black/50 bg-black/5 border-black/10"}`}
+                                  >
+                                    {s.source === "loyalty" ? `Loyalty · ${s.points ?? 0} pts` : "Past bill"}
+                                  </span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     </div>
                   </div>
+
+                  {!membershipBlocked && (
+                  <MembershipBillingBox
+                    phone={customerPhone}
+                    name={customerName}
+                    members={mship.members}
+                    plans={mship.plans}
+                    basis={mship.settings.basis}
+                    countCurrent={mship.settings.countCurrentBill}
+                    eligibleAmount={memberEligible.amount}
+                    restricted={memberEligible.restricted}
+                    bills={billRows}
+                    billSubtotal={subtotal}
+                    billDiscount={calculatedDiscount}
+                    applied={memberDiscountOn}
+                    pending={pendingEnroll}
+                    onPending={setPendingEnroll}
+                    onApply={(m, d) => {
+                      const slot = slotFor(d);
+                      setDiscountType(slot.type);
+                      setDiscountValue(slot.value);
+                      setSelectedCoupon("none");
+                      setCouponInput("");
+                      setCouponMsg(null);
+                      setMshipRemoved(null);
+                      setMshipApplied({ memberNo: m.memberNo, plan: m.planName, pct: d.total, offerPct: d.offerPct, fixed: slot.type === "fixed" ? slot.value : undefined, phone: m.phone });
+                    }}
+                    onRemove={() => {
+                      setDiscountValue(0);
+                      setMshipApplied(null);
+                      setMshipRemoved(customerPhone);
+                    }}
+                    onRegistered={(r) => setMship((d) => applyResult(d, r))}
+                  />
+                  )}
+                  {customerPhone.length === 10 && programs.mode === "both" && (membershipBlocked ? hasLoyalty : loyaltyBlocked && hasMembership) && (
+                    <p className="rounded-xl border border-black/10 bg-[#F6F3E9] px-4 py-2.5 text-[12px] font-semibold text-slate-700">
+                      One programme per customer: this customer gets <b>{membershipBlocked ? "Loyalty" : "Membership"}</b> on this bill (Settings → Programmes).
+                    </p>
+                  )}
                 </div>
 
 
@@ -1868,19 +2833,6 @@ export default function POSBilling() {
                         className="text-[10px] font-bold text-[#000000] bg-[#FFFFFF] hover:bg-[#FFFFFF] border border-black/10 px-4 py-2 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" /> Clear Order
-                      </button>
-                      <button
-                        onClick={() => {
-                          setNewCatName("");
-                          setNewCatDesc("");
-                          setNewCatPrice("");
-                          setCatalogTargetRowId(null);
-                          setShowCatalogModal(true);
-                        }}
-                        className="text-[10px] font-bold text-[#000000] bg-[#FFFFFF] hover:bg-[#FFFFFF] border border-black/10 px-4 py-2 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <PackagePlus className="w-3.5 h-3.5 text-[#C1272D]" />{" "}
-                        Add To Catalog
                       </button>
                       <button
                         onClick={addItem}
@@ -2053,10 +3005,11 @@ export default function POSBilling() {
                                     <div className="px-4 py-4 text-center">
                                       <div className="text-xs text-[#000000] font-semibold mb-2 flex items-center justify-center gap-2">
                                         {isCatalogLoading ? (
-                                          <>
-                                            <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C1272D]" />
-                                            Loading catalog…
-                                          </>
+                                          <div className="w-full animate-pulse space-y-2 py-1" aria-label="Loading items">
+                                            {[0, 1, 2].map((i) => (
+                                              <div key={i} className="h-8 rounded-lg bg-black/5" />
+                                            ))}
+                                          </div>
                                         ) : catalogSearch.trim() ? (
                                           `No items match "${catalogSearch}"`
                                         ) : (
@@ -2165,7 +3118,7 @@ export default function POSBilling() {
                 </div>
               </div>{" "}
               {/* Right Column - Premium Light Order Panel */}
-              <div className="w-full lg:w-[40%] xl:w-[35%] flex flex-col shrink-0 bg-white text-[#000000] border border-black/10 rounded-2xl shadow-sm lg:sticky lg:top-28 lg:self-start transition-all duration-500 hover:shadow-[0_8px_30px_rgb(0,0,0,0.06)] hover:-translate-y-1 overflow-hidden group">
+              <div className="w-full lg:w-[40%] xl:w-[35%] flex flex-col shrink-0 bg-white text-[#000000] border border-black/10 rounded-2xl shadow-sm lg:sticky lg:top-28 lg:self-start lg:max-h-[calc(100vh-8rem)] lg:overflow-y-auto transition-shadow duration-500 hover:shadow-[0_8px_30px_rgb(0,0,0,0.06)] overflow-hidden group">
                 <div className="p-4 sm:p-6 pb-4 border-b border-black/10 flex justify-between items-center bg-[#FFFFFF]">
                   <h2 className="text-base font-black flex items-center gap-3 text-[#000000] tracking-tight">
                     <ShoppingBag className="w-4 h-4 text-[#C1272D]" />
@@ -2245,6 +3198,164 @@ export default function POSBilling() {
 
                   {/* Discounts section */}
                   <div className="space-y-4 pt-1">
+                    {/* Coupon code (managed in the Coupons tab) */}
+                    <div>
+                      <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-[0.1em] mb-1.5">
+                        Coupon Code
+                      </label>
+                      {selectedCoupon !== "none" ? (
+                        <div className="flex items-center justify-between gap-2 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                          <span className="text-xs font-black text-emerald-800 font-mono tracking-wider">
+                            {selectedCoupon} · {discountValue}% off
+                          </span>
+                          <button
+                            type="button"
+                            onClick={clearCoupon}
+                            className="text-[10px] font-bold uppercase tracking-wider text-emerald-800 hover:underline cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={couponInput}
+                            maxLength={24}
+                            onChange={(e) => {
+                              setCouponInput(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ""));
+                              setCouponMsg(null);
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") applyCouponCode();
+                            }}
+                            placeholder="Enter code"
+                            className="flex-1 min-w-0 bg-white border border-black/10 rounded-lg px-3 py-2 text-xs font-bold text-[#000000] uppercase tracking-wider focus:outline-none focus:border-[#C1272D]"
+                          />
+                          <button
+                            type="button"
+                            onClick={applyCouponCode}
+                            disabled={couponApplying || !couponInput.trim()}
+                            className="px-3 py-2 rounded-lg bg-[#C1272D] text-white text-[10px] font-bold uppercase tracking-wider hover:bg-[#9B1C21] disabled:opacity-50 cursor-pointer"
+                          >
+                            {couponApplying ? "…" : "Apply"}
+                          </button>
+                        </div>
+                      )}
+                      {couponMsg && selectedCoupon === "none" && (
+                        <p className={`mt-1 text-[10px] font-semibold ${couponMsg.ok ? "text-emerald-700" : "text-[#B91C1C]"}`}>
+                          {couponMsg.text}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Loyalty: member card, points and free gifts */}
+                    {customerPhone.length === 10 && member?.enabled && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3 space-y-2.5">
+                        {!member.customer ? (
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-[11px] font-semibold text-emerald-900">Not in the loyalty programme yet.</span>
+                            <button
+                              type="button"
+                              onClick={enrolCustomer}
+                              disabled={enrolling}
+                              className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[10px] font-bold uppercase tracking-wider hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
+                            >
+                              {enrolling ? "Adding…" : "Add to loyalty"}
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className="text-[10px] font-black uppercase tracking-wider text-emerald-900">
+                                Loyalty · {member.customer.name || member.customer.phone}
+                              </span>
+                              <span className="text-xs font-black text-emerald-800">{member.customer.available} pts</span>
+                            </div>
+                            {loyaltyCap && loyaltyCap.maxPoints > 0 ? (
+                              <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-white/70 px-3 py-2" title="Points are chosen automatically for the bill amount and can't be changed">
+                                <span className="flex items-center gap-1.5 text-xs font-black text-emerald-900"><Lock className="h-3.5 w-3.5 text-emerald-700" /> {loyaltyPoints > 0 ? `${loyaltyPoints} points` : "No points on this bill"}</span>
+                              </div>
+                            ) : (
+                              loyaltyCap?.reason && <p className="text-[10px] font-semibold text-emerald-900/70">{loyaltyCap.reason}</p>
+                            )}
+                            {loyaltyDiscount > 0 && (
+                              <p className="text-[11px] font-bold text-emerald-800">
+                                {loyaltyPoints} points = ₹{loyaltyDiscount.toLocaleString("en-IN")} off this bill
+                                <span className="ml-1 font-semibold text-emerald-700">· chosen automatically for this amount</span>
+                              </p>
+                            )}
+                            {member.vouchers.length > 0 && (
+                              <div className="space-y-1.5 border-t border-emerald-200 pt-2">
+                                <span className="block text-[10px] font-black uppercase tracking-wider text-emerald-900">Free gifts unlocked</span>
+                                {member.vouchers.map((v) => {
+                                  const prod = member.products.find((p) => p.id === v.productId);
+                                  const added = claimedVouchers.includes(v.id);
+                                  return (
+                                    <div key={v.id} className="flex items-center justify-between gap-2 text-[11px]">
+                                      <span className="font-semibold">
+                                        {v.name} × {v.giftQty}
+                                        {v.pointsCost > 0 && <span className="text-emerald-800/70"> · uses {v.pointsCost} pts</span>}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        disabled={added || !prod || (v.pointsCost || 0) > memberAvailable - loyaltyPoints - giftPointsReserved}
+                                        title={(v.pointsCost || 0) > memberAvailable - loyaltyPoints - giftPointsReserved && !added ? "Not enough points left for this gift while points are used on the bill" : undefined}
+                                        onClick={() => {
+                                          if (!prod) return;
+                                          setItems((prev) => [
+                                            ...prev.filter((x) => x.name || x.price),
+                                            { id: Math.random().toString(), name: prod.name, desc: "FREE GIFT", price: 0, qty: v.giftQty },
+                                          ]);
+                                          setClaimedVouchers((c) => [...c, v.id]);
+                                        }}
+                                        className="px-2.5 py-1 rounded bg-emerald-600 text-white text-[10px] font-bold uppercase tracking-wider hover:bg-emerald-700 disabled:opacity-50 cursor-pointer"
+                                      >
+                                        {added ? "Added" : "Add to bill"}
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Offers on the bill: shown when the bill qualifies, added with one tap */}
+                    {offerEntitled.length > 0 && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 space-y-2">
+                        <span className="block text-[10px] font-black uppercase tracking-wider text-amber-900">Offer on this bill</span>
+                        {offerEntitled.map((e) => {
+                          const prod = catalog.find((c) => c.id === e.productId);
+                          const added = addedOffers.includes(e.key);
+                          return (
+                            <div key={e.key} className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="font-semibold text-amber-950">
+                                {e.name}: free {e.qty} × {prod?.name ?? "item"}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={added || !prod}
+                                onClick={() => {
+                                  if (!prod) return;
+                                  setItems((prev) => [
+                                    ...prev.filter((x) => x.name || x.price),
+                                    { id: Math.random().toString(), name: prod.name, desc: "FREE GIFT", price: 0, qty: e.qty },
+                                  ]);
+                                  setAddedOffers((a) => [...a, e.key]);
+                                }}
+                                className="px-2.5 py-1 rounded bg-amber-600 text-white text-[10px] font-bold uppercase tracking-wider hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                              >
+                                {added ? "Added" : "Add free gift"}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
                     {/* Manual Discount */}
                     <div>
                       <label className="block text-[10px] font-bold text-[#000000] uppercase tracking-[0.1em] mb-1.5">
@@ -2278,86 +3389,114 @@ export default function POSBilling() {
                       </div>
                     </div>
 
-                    {/* Subtotal & Delivery Breakdown */}
-                    <div className="space-y-2.5 pt-2 border-t border-black/10">
-                      <div className="flex justify-between items-center text-xs font-semibold">
+                    {/* Subtotal & Delivery */}
+                    <div className="space-y-3 pt-3 border-t border-black/10">
+                      <div className="flex justify-between items-center text-[13px] font-semibold">
                         <span className="text-[#000000]">
-                          Subtotal (
-                          {items
-                            .filter((i) => i.name)
-                            .reduce((sum, i) => sum + i.qty, 0)}{" "}
-                          items)
+                          Subtotal ({items.filter((i) => i.name).reduce((sum, i) => sum + i.qty, 0)} items)
                         </span>
-                        <span className="font-bold text-[#000000]">
-                          ₹
-                          {subtotal.toLocaleString(undefined, {
-                            minimumFractionDigits: 2,
-                          })}
+                        <span className="font-mono font-bold text-[#000000]">
+                          ₹{subtotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                         </span>
                       </div>
-
-                      <div className="flex justify-between items-center text-xs font-semibold">
+                      {calculatedDiscount > 0 && (
+                        <div className="flex justify-between items-center text-[13px] font-semibold">
+                          <span className="text-[#000000]">Discount</span>
+                          <span className="font-mono font-bold text-emerald-700">
+                            − ₹{calculatedDiscount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex justify-between items-center text-[13px] font-semibold">
                         <span className="text-[#000000]">Delivery</span>
                         <input
                           type="number"
-                          className="w-20 text-right bg-white border border-black/10 rounded-lg px-2.5 py-1.5 text-xs font-bold text-[#000000] placeholder:text-[#000000] focus:outline-none focus:border-[#C1272D]"
+                          className="w-24 text-right bg-white border border-black/10 rounded-xl px-3 py-2 text-sm font-bold font-mono text-[#000000] placeholder:text-black/40 focus:outline-none focus:border-[#C1272D] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           value={deliveryFee || ""}
                           onWheel={(e) => e.currentTarget.blur()}
-                          onChange={(e) =>
-                            setDeliveryFee(parseFloat(e.target.value) || 0)
-                          }
+                          onChange={(e) => setDeliveryFee(parseFloat(e.target.value) || 0)}
                           placeholder="0"
                         />
                       </div>
+                      {membershipFee > 0 && (
+                        <div className="flex justify-between items-center text-[13px] font-semibold">
+                          <span className="text-[#000000]">Membership fee · {pendingEnroll?.planName}</span>
+                          <span className="font-mono font-bold text-[#000000]">₹{membershipFee.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                        </div>
+                      )}
                     </div>
 
-                    {/* GST Section (Below Delivery, Above Grand Total) */}
-                    <div className="pt-2">
-                      <div className="flex flex-wrap justify-between items-center gap-2">
-                        <label className="flex items-center gap-3 cursor-pointer">
-                          <div className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${applyGST ? 'bg-[#C1272D]' : 'bg-[#E0D5C3]'}`}>
-                            <span className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${applyGST ? 'translate-x-4' : 'translate-x-1'}`} />
-                          </div>
-                          <input
-                            type="checkbox"
-                            className="sr-only"
-                            checked={applyGST}
-                            onChange={(e) => setApplyGST(e.target.checked)}
-                          />
-                          <span className="text-xs font-bold text-[#000000] uppercase tracking-wider">
-                            Apply GST
-                          </span>
-                        </label>
-                        {applyGST && (
-                          <div className="flex items-center gap-2">
-                            <div className="flex items-center gap-1">
-                              <input
-                                type="number"
-                                className="w-14 text-right bg-white border border-black/10 rounded-lg px-2 py-1 text-xs font-bold text-[#000000] focus:outline-none focus:border-[#C1272D] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                                value={gstPercentage || ""}
-                                onChange={(e) => setGstPercentage(parseFloat(e.target.value) || 0)}
-                                placeholder="%"
-                              />
-                              <span className="text-xs font-bold text-[#000000]">%</span>
-                            </div>
-                            <span className="text-xs font-bold text-[#C1272D] w-16 text-right">
-                              ₹{gstAmount.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                            </span>
-                          </div>
-                        )}
-                      </div>
+                    {/* Non-GST bill / GST invoice */}
+                    <div className="flex rounded-full border border-black/10 bg-white p-1">
+                      <button
+                        type="button"
+                        onClick={() => setApplyGST(false)}
+                        className={`flex-1 rounded-full py-2.5 text-[11px] font-extrabold uppercase tracking-wider cursor-pointer transition ${!applyGST ? "bg-[#111] text-white shadow-sm" : "text-[#000000] hover:bg-black/5"}`}
+                      >
+                        Non-GST Bill
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          // Switching back to GST uses the rate and mode saved in Settings → Billing defaults.
+                          setApplyGST(true);
+                          setGstPercentage(billingDefaults.current.rate);
+                          setGstInclusive(billingDefaults.current.inclusive);
+                        }}
+                        className={`flex-1 rounded-full py-2.5 text-[11px] font-extrabold uppercase tracking-wider cursor-pointer transition ${applyGST ? "bg-[#C1272D] text-white shadow-sm" : "text-[#000000] hover:bg-black/5"}`}
+                      >
+                        GST Invoice
+                      </button>
                     </div>
+
+                    {applyGST && (
+                      <div className="rounded-2xl border border-black/10 bg-white p-3 space-y-3">
+                        <div className="flex rounded-xl border border-black/10 p-1">
+                          <button
+                            type="button"
+                            onClick={() => setGstInclusive(false)}
+                            className={`flex-1 rounded-lg py-2 text-[10px] font-extrabold uppercase tracking-wider cursor-pointer transition ${!gstInclusive ? "bg-[#111] text-white" : "text-[#000000] hover:bg-black/5"}`}
+                          >
+                            Exclusive (+GST)
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setGstInclusive(true)}
+                            className={`flex-1 rounded-lg py-2 text-[10px] font-extrabold uppercase tracking-wider cursor-pointer transition ${gstInclusive ? "bg-[#111] text-white" : "text-[#000000] hover:bg-black/5"}`}
+                          >
+                            Inclusive (Tax incl.)
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between px-1">
+                          <span className="text-[13px] font-extrabold text-[#000000]">GST RATE</span>
+                          <span className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              className="w-16 text-center bg-white border border-black/10 rounded-lg px-2 py-1.5 text-sm font-bold text-[#000000] focus:outline-none focus:border-[#C1272D] [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                              value={gstPercentage || ""}
+                              onWheel={(e) => e.currentTarget.blur()}
+                              onChange={(e) => setGstPercentage(parseFloat(e.target.value) || 0)}
+                              placeholder="%"
+                            />
+                            <span className="text-sm font-bold text-[#000000]">%</span>
+                          </span>
+                        </div>
+                        <div className="flex justify-between items-center px-1 text-[12px] text-[#6B5F52]">
+                          <span>Taxable Base Value</span>
+                          <span className="font-mono font-bold text-[#000000]">₹{taxableBase.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                        </div>
+                        <div className="flex justify-between items-center px-1 text-[12px] font-bold">
+                          <span className="text-[#000000]">GST Total ({gstInclusive ? `included @ ${gstPercentage}%` : `@ ${gstPercentage}%`})</span>
+                          <span className="font-mono font-black text-[#C1272D]">₹{gstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Grand Total */}
-                    <div className="flex justify-between items-center text-sm font-bold pt-4 border-t border-black/10">
-                      <span className="text-[#000000] uppercase tracking-wider">
-                        Grand Total
-                      </span>
-                      <span className="text-xl text-[#C1272D] font-black">
-                        ₹
-                        {grandTotal.toLocaleString(undefined, {
-                          minimumFractionDigits: 2,
-                        })}
+                    <div className="flex justify-between items-center pt-4 border-t border-black/10">
+                      <span className="text-[15px] font-black text-[#000000] uppercase tracking-wide">Grand Total</span>
+                      <span className="text-[26px] text-[#C1272D] font-black font-mono">
+                        ₹{grandTotal.toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                       </span>
                     </div>
 
@@ -2383,57 +3522,181 @@ export default function POSBilling() {
                           onClick={() => setPaymentMethod("GPAY")}
                           className={`flex-1 flex items-center justify-center py-2 text-xs font-bold rounded-md transition-all ${paymentMethod === "GPAY" ? "bg-white text-[#C1272D] shadow-sm" : "text-[#4A4038] hover:text-[#000000]"}`}
                         >
-                          GPay
+                          UPI
+                        </button>
+                        <button
+                          onClick={() => setPaymentMethod("SPLIT")}
+                          className={`flex-1 flex items-center justify-center py-2 text-xs font-bold rounded-md transition-all ${paymentMethod === "SPLIT" ? "bg-white text-[#C1272D] shadow-sm" : "text-[#4A4038] hover:text-[#000000]"}`}
+                        >
+                          Split
                         </button>
                       </div>
                     </div>
 
+                    {/* Cash payment */}
                     {paymentMethod === "CASH" && (
-                      <>
-                        <div className="bg-[#FFFFFF]/40 border border-black/10 rounded-xl p-4 mt-2">
-                          <div className="flex items-center justify-between mb-2.5">
-                            <label className="block text-[10px] font-bold text-[#000000]">
-                              Amount Received (₹)
-                            </label>
-                            <button
-                              onClick={() => setCashReceived(grandTotal)}
-                              className="text-[10px] font-bold text-[#C1272D] bg-[#C1272D]/10 px-2 py-1 rounded hover:bg-[#C1272D]/20 transition-colors"
-                            >
-                              Exact Amount
-                            </button>
+                      <div className="rounded-2xl border border-black/10 bg-white p-4">
+                        <div className="flex items-start justify-between gap-2 mb-3">
+                          <div>
+                            <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#6B5F52]">Cash Payment</p>
+                            <p className="text-[12px] font-extrabold text-[#000000]">Amount Received (₹)</p>
                           </div>
-                          <input
-                            type="number"
-                            className="w-full bg-white border border-black/10 focus:border-[#C1272D] rounded-lg px-3 py-2 text-base font-bold text-[#000000] placeholder:text-[#000000] focus:outline-none transition-colors"
-                            value={cashReceived || ""}
-                            onWheel={(e) => e.currentTarget.blur()}
-                            onChange={(e) =>
-                              setCashReceived(parseFloat(e.target.value) || 0)
-                            }
-                            placeholder="0.00"
-                          />
+                          <button
+                            type="button"
+                            onClick={() => setCashReceived(grandTotal)}
+                            className="text-[10px] font-bold text-[#C1272D] bg-[#C1272D]/10 px-2.5 py-1 rounded-md hover:bg-[#C1272D]/20 cursor-pointer"
+                          >
+                            Exact Amount
+                          </button>
                         </div>
-
-                        {/* Change Return */}
+                        <input
+                          type="number"
+                          className="w-full bg-white border border-black/10 focus:border-[#C1272D] rounded-xl px-4 py-3 text-base font-bold text-[#000000] placeholder:text-black/40 focus:outline-none transition-colors"
+                          value={cashReceived || ""}
+                          onWheel={(e) => e.currentTarget.blur()}
+                          onChange={(e) => setCashReceived(parseFloat(e.target.value) || 0)}
+                          placeholder="0.00"
+                        />
                         {cashReceived > 0 && (
-                          <div className="flex justify-between items-center bg-white border border-black/10 rounded-lg p-3 text-xs mt-2">
-                            <span className="font-bold text-[#000000] uppercase tracking-[0.05em]">
-                              Change Return
-                            </span>
-                            <span
-                              className={`font-black text-sm ${cashReceived >= grandTotal ? "text-[#1A1A1A]" : "text-[#C1272D]"}`}
-                            >
-                              ₹
-                              {Math.max(
-                                0,
-                                cashReceived - grandTotal,
-                              ).toLocaleString(undefined, {
-                                minimumFractionDigits: 2,
-                              })}
+                          <div className="mt-3 flex items-center justify-between rounded-lg bg-black/[0.04] px-3 py-2 text-[12px]">
+                            <span className="font-extrabold uppercase tracking-wide text-[#000000]">Change to Return</span>
+                            <span className={`font-mono font-black ${cashReceived >= grandTotal ? "text-emerald-600" : "text-[#C1272D]"}`}>
+                              ₹{Math.max(0, cashReceived - grandTotal).toLocaleString("en-IN", { minimumFractionDigits: 2 })}
                             </span>
                           </div>
                         )}
-                      </>
+                      </div>
+                    )}
+
+                    {/* Split: any mix of cash, UPI and card; each box can take "the rest" in one tap */}
+                    {paymentMethod === "SPLIT" && (() => {
+                      const sc = Number(splitCash) || 0;
+                      const su = Number(splitUpi) || 0;
+                      const sd = Number(splitCard) || 0;
+                      const off = Math.round((grandTotal - sc - su - sd) * 100) / 100;
+                      const rows: [string, number | "", (v: number | "") => void, number][] = [
+                        ["Cash", splitCash, setSplitCash, sc],
+                        ["UPI", splitUpi, setSplitUpi, su],
+                        ["Card", splitCard, setSplitCard, sd],
+                      ];
+                      return (
+                        <div className="mt-2 space-y-2.5">
+                          <p className="text-[12px] text-[#4A4038]">Split ₹{grandTotal.toLocaleString("en-IN")} between cash, UPI and card.</p>
+                          {rows.map(([label, val, setter, cur]) => (
+                            <div key={label} className="flex items-center gap-2">
+                              <span className="w-12 text-[11px] font-bold uppercase tracking-wider text-[#6B5F52]">{label}</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={val}
+                                placeholder="0.00"
+                                onWheel={(e) => e.currentTarget.blur()}
+                                onChange={(e) => setter(e.target.value === "" ? "" : Math.max(0, parseFloat(e.target.value) || 0))}
+                                className="flex-1 min-w-0 bg-white border border-black/10 rounded-lg px-3 py-2 text-sm font-bold text-right focus:outline-none focus:border-[#C1272D]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => setter(Math.max(0, Math.round((cur + off) * 100) / 100))}
+                                className="px-2.5 py-2 rounded-lg bg-[#C1272D]/10 text-[#C1272D] text-[10px] font-bold uppercase hover:bg-[#C1272D]/20 cursor-pointer"
+                              >
+                                Rest
+                              </button>
+                            </div>
+                          ))}
+                          <div className={`flex justify-between rounded-lg px-3 py-2 text-xs font-bold ${Math.abs(off) < 0.01 ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+                            <span>{Math.abs(off) < 0.01 ? "Adds up to the bill" : off > 0 ? "Still to collect" : "Over the bill by"}</span>
+                            <span>₹{Math.abs(off).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</span>
+                          </div>
+                          {su > 0 && (
+                            <>
+                              <label className="block">
+                                <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#6B5F52]">UPI part came through</span>
+                                <select
+                                  className="h-11 w-full rounded-xl border border-black/15 bg-white px-4 text-sm font-semibold outline-none focus:border-[#C1272D] cursor-pointer"
+                                  value={upiVia || defaultUpiVia}
+                                  onChange={(e) => setUpiVia(e.target.value)}
+                                >
+                                  {UPI_CHANNELS.map((c) => (
+                                    <option key={c.key} value={c.key}>{c.label}</option>
+                                  ))}
+                                </select>
+                              </label>
+                              {upiCfg && (
+                                <UpiQrCard
+                                  upi={{ id: upiCfg.id, name: upiCfg.name, minutes: upiCfg.minutes, phone: upiCfg.phone }}
+                                  amount={su}
+                                  shop={upiCfg.shopName}
+                                  label="Scan to pay the UPI part:"
+                                />
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {/* UPI: how it arrived, counter QR, and the WhatsApp payment link */}
+                    {paymentMethod === "GPAY" && (
+                      <div className="mt-2">
+                        <p className="text-[12px] text-[#4A4038] mb-3">
+                          Collect ₹{grandTotal.toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(grandTotal) ? 0 : 2, maximumFractionDigits: 2 })} by UPI, then complete the bill.
+                        </p>
+                        <label className="block">
+                          <span className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#6B5F52]">
+                            UPI payment came through
+                          </span>
+                          <select
+                            className="h-11 w-full rounded-xl border border-black/15 bg-white px-4 text-sm font-semibold text-black outline-none focus:border-[#C1272D] cursor-pointer"
+                            value={upiVia || defaultUpiVia}
+                            onChange={(e) => setUpiVia(e.target.value)}
+                          >
+                            {UPI_CHANNELS.map((c) => (
+                              <option key={c.key} value={c.key}>
+                                {c.label}
+                              </option>
+                            ))}
+                          </select>
+                          <span className="mt-1 block text-[11px] text-[#6B5F52]">
+                            Kept with the bill, so payments from a WhatsApp link, the counter QR and a guest&apos;s phone can be told apart.
+                          </span>
+                        </label>
+                        {upiCfg && grandTotal > 0 ? (
+                          <UpiQrCard
+                            upi={{ id: upiCfg.id, name: upiCfg.name, minutes: upiCfg.minutes, phone: upiCfg.phone }}
+                            amount={grandTotal}
+                            shop={upiCfg.shopName}
+                            label="Scan to pay"
+                          />
+                        ) : (
+                          !upiCfg && (
+                            <p className="mt-3 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                              Add your UPI ID in Settings to show the counter QR.
+                            </p>
+                          )
+                        )}
+                      </div>
+                    )}
+
+                    {upiCfg && grandTotal > 0 && customerPhone.replace(/\D/g, "").length === 10 && (paymentMethod === "CASH" || paymentMethod === "GPAY" || paymentMethod === "SPLIT") && (
+                      <div className="mt-3 space-y-2 rounded-2xl border border-dashed border-[#6B5F52]/40 p-3">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-[#6B5F52]">
+                          Ask the customer to pay by UPI
+                        </span>
+                        <button
+                          type="button"
+                          onClick={sendPayLink}
+                          disabled={isSendingPayLink}
+                          className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-[#22c55e] bg-white text-[13px] font-bold text-[#16a34a] hover:bg-emerald-50 disabled:opacity-60 cursor-pointer"
+                        >
+                          {isSendingPayLink ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageCircle className="w-4 h-4" />}
+                          Send payment link on WhatsApp
+                        </button>
+                        {linkSent && (
+                          <p className="text-[11px] font-semibold text-emerald-700">
+                            Link sent. If they pay it, choose UPI and complete the bill.
+                          </p>
+                        )}
+                      </div>
                     )}
 
                     {/* Saved confirmation */}
@@ -2441,6 +3704,7 @@ export default function POSBilling() {
                       <div className="flex items-center gap-2 bg-[#10B981]/10 border border-[#10B981]/30 text-[#059669] rounded-lg p-3 text-[11px] font-bold">
                         <ShieldCheck className="w-4 h-4 shrink-0" />
                         Order {savedOrderId} saved to the database.
+                        {savedLoyaltyNote && <span className="ml-1 font-semibold">· {savedLoyaltyNote}</span>}
                       </div>
                     )}
 
@@ -2448,26 +3712,18 @@ export default function POSBilling() {
                     <button
                       onClick={handleCompleteSale}
                       disabled={isCompletingSale || isSavingOrder}
-                      className="w-full mt-2 bg-[#C1272D] hover:bg-[#9E1B20] text-white py-3.5 rounded-lg font-bold text-xs uppercase tracking-[0.1em] flex items-center justify-center gap-2 transition-transform active:scale-[0.98] shadow-[0_4px_14px_rgba(193,39,45,0.35)] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="w-full mt-2 bg-[#C1272D] hover:bg-[#9E1B20] text-white py-4 rounded-2xl font-extrabold text-[12px] uppercase tracking-[0.12em] flex items-center justify-center gap-2 transition-transform active:scale-[0.98] shadow-[0_8px_20px_-8px_rgba(193,39,45,0.7)] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                     >
-                      {isCompletingSale ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Receipt className="w-4 h-4" />
-                      )}
+                      {isCompletingSale ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
                       {isCompletingSale ? "Processing…" : "Complete Sale"}
                     </button>
 
                     <button
                       onClick={handleSaveOrder}
                       disabled={isSavingOrder || isCompletingSale}
-                      className="w-full mt-2 bg-white hover:bg-[#F5EFE6] text-[#000000] border border-black/15 py-3 rounded-lg font-bold text-[10px] uppercase tracking-[0.1em] flex items-center justify-center gap-2 transition-transform active:scale-[0.98] shadow-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="w-full mt-2 bg-white hover:bg-amber-50 text-amber-800 border-2 border-amber-400 py-3.5 rounded-2xl font-extrabold text-[11px] uppercase tracking-[0.12em] flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                     >
-                      {isSavingOrder ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Save className="w-3.5 h-3.5 text-[#C1272D]" />
-                      )}
+                      {isSavingOrder ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
                       {isSavingOrder ? "Saving…" : "Save Order"}
                     </button>
                   </div>
@@ -2476,6 +3732,16 @@ export default function POSBilling() {
             </div>
           </div>
         )}
+
+        {role === "admin" && activeTab === "inventory" && <InventoryPanel />}
+        {role === "admin" && activeTab === "coupons" && <CouponsPanel />}
+        {role === "admin" && activeTab === "expenses" && <ExpensesPanel />}
+        {role === "admin" && activeTab === "settings" && <SettingsPanel />}
+        {activeTab === "loyalty" && <LoyaltyPanel admin={role === "admin"} />}
+        {activeTab === "membership" && <MembershipPanel shop={shopProfile.shopName} admin={role === "admin"} data={mship} setData={setMship} bills={billRows} sales={memberSalesAll} categories={catalogCategories} productNames={catalogNames} upi={upiCfg} />}
+
+        {role && <StockAlarm cfg={alarmCfg} admin={role === "admin"} onOpenInventory={() => selectTab("inventory")} refreshKey={`${orders.length}:${activeTab}`} />}
+        {role && membershipOn && <FeeDuePopup data={mship} setData={setMship} upi={upiCfg} shop={shopProfile.shopName} onOpenMembership={() => selectTab("membership")} />}
 
         {role === "admin" && activeTab === "orders" && (
           <div className="flex-1 flex flex-col max-w-[1400px] mx-auto w-full pb-8 pr-2 animate-in fade-in duration-300">
@@ -2575,7 +3841,7 @@ export default function POSBilling() {
             {orders.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center border-2 border-dashed border-black/10 rounded-xl bg-[#FFFFFF] py-12">
                 <p className="text-[#000000] font-medium">
-                  No past transactions yet.
+                  {ordersReady ? "No past transactions yet." : "\u00a0"}
                 </p>
               </div>
             ) : (
@@ -2693,11 +3959,16 @@ export default function POSBilling() {
                                 {order.customerPhone || "-"}
                               </td>
                               <td className="p-4">
-                                <span
-                                  className={`px-2 py-0.5 rounded text-[9px] font-bold tracking-widest border ${order.source === "ONLINE" ? "border-[#1A1A1A] text-[#1A1A1A] bg-[#1A1A1A]/10" : "border-[#C1272D] text-[#C1272D] bg-[#C1272D]/10"}`}
-                                >
-                                  {order.source}
-                                </span>
+                                <div className="flex flex-col items-start gap-1">
+                                  <span
+                                    className={`px-2 py-0.5 rounded text-[9px] font-bold tracking-widest border ${order.source === "ONLINE" ? "border-[#1A1A1A] text-[#1A1A1A] bg-[#1A1A1A]/10" : "border-[#C1272D] text-[#C1272D] bg-[#C1272D]/10"}`}
+                                  >
+                                    {order.source}
+                                  </span>
+                                  <span className={`px-2 py-0.5 rounded text-[9px] font-bold tracking-widest border ${isGstOrder(order) ? "border-emerald-600 text-emerald-700 bg-emerald-50" : "border-black/15 text-slate-600 bg-slate-100"}`}>
+                                    {isGstOrder(order) ? "GST" : "NON-GST"}
+                                  </span>
+                                </div>
                               </td>
                               <td className="p-4 text-sm font-black text-[#C1272D]">
                                 ₹{order.grandTotal.toLocaleString()}
@@ -2707,6 +3978,14 @@ export default function POSBilling() {
                                   <span className="px-3 py-1 rounded bg-[#10B981]/10 text-[#10B981] text-[10px] font-bold uppercase tracking-wider hidden sm:inline-block">
                                     {order.status}
                                   </span>
+                                  <button
+                                    onClick={() => setDetailOrderId(order.id)}
+                                    title="Order details"
+                                    aria-label="Order details"
+                                    className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-slate-100 text-slate-700 hover:bg-slate-200 transition-colors cursor-pointer"
+                                  >
+                                    <Eye className="w-4 h-4" />
+                                  </button>
                                   <button
                                     onClick={() => resendWhatsApp(order)}
                                     className="flex items-center gap-1.5 px-3 py-1.5 bg-[#10B981] hover:bg-[#059669] text-white rounded-md text-[9px] font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0"
@@ -2762,13 +4041,24 @@ export default function POSBilling() {
           <div className="flex-1 flex flex-col max-w-[1400px] min-w-0 mx-auto w-full pb-8 pr-2">
             {/* Header Panel */}
             <div className="flex flex-col lg:flex-row justify-between items-start lg:items-center gap-4 mb-6">
-              <div>
+              <div className="shrink-0">
                 <h2 className="text-[28px] font-black text-[#000000] tracking-tight">
-                  POS Analytics
+                  Revenue Analytics
                 </h2>
                 <p className="text-xs text-[#000000] font-semibold mt-1">
-                  Real-time store & channel insights
+                  {billTypeFilter === "gst" ? "GST invoices only" : billTypeFilter === "nongst" ? "Non-GST bills only" : "All bills"} — full store & channel insights
                 </p>
+                <div className="mt-4 inline-flex flex-nowrap items-center whitespace-nowrap bg-white border border-black/10 rounded-2xl p-1 gap-1">
+                  {([["all", "All Bills"], ["gst", "GST Invoices"], ["nongst", "Non-GST Bills"]] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      onClick={() => setBillTypeFilter(key)}
+                      className={`px-4 py-2 rounded-xl text-[10px] font-extrabold uppercase tracking-wider transition-all cursor-pointer ${billTypeFilter === key ? "bg-[#C1272D] text-white shadow-sm" : "text-[#000000] hover:bg-black/5"}`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Period Filters & Refresh Button */}
@@ -3026,11 +4316,16 @@ export default function POSBilling() {
                                     {order.customerPhone || "-"}
                                   </td>
                                   <td className="p-3">
-                                    <span
-                                      className={`px-2 py-0.5 rounded text-[9px] font-bold tracking-widest border ${order.source === "ONLINE" ? "border-[#1A1A1A] text-[#1A1A1A] bg-[#1A1A1A]/10" : "border-[#C1272D] text-[#C1272D] bg-[#C1272D]/10"}`}
-                                    >
-                                      {order.source}
-                                    </span>
+                                    <div className="flex flex-col items-start gap-1">
+                                      <span
+                                        className={`px-2 py-0.5 rounded text-[9px] font-bold tracking-widest border ${order.source === "ONLINE" ? "border-[#1A1A1A] text-[#1A1A1A] bg-[#1A1A1A]/10" : "border-[#C1272D] text-[#C1272D] bg-[#C1272D]/10"}`}
+                                      >
+                                        {order.source}
+                                      </span>
+                                      <span className={`px-2 py-0.5 rounded text-[9px] font-bold tracking-widest border ${isGstOrder(order) ? "border-emerald-600 text-emerald-700 bg-emerald-50" : "border-black/15 text-slate-600 bg-slate-100"}`}>
+                                        {isGstOrder(order) ? "GST" : "NON-GST"}
+                                      </span>
+                                    </div>
                                   </td>
                                   <td className="p-3 text-xs font-semibold text-[#000000] text-right">
                                     {order.items.reduce(
@@ -3152,168 +4447,83 @@ export default function POSBilling() {
 
             {analyticsSubTab === "revenue" && (
               <>
-                {/* Top 5x2 KPI Grid */}
+                {/* Net earnings, GST / non-GST sales, expenses */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
-                  {/* Row 1 */}
-                  <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
-                        Total Revenue
-                      </span>
-                      <div className="w-6 h-6 rounded-full bg-[#1A1A1A]/10 flex items-center justify-center">
-                        <IndianRupee className="w-3 h-3 text-[#1A1A1A] animate-pulse" />
-                      </div>
+                  <div className="rounded-2xl p-5 text-white shadow-sm bg-gradient-to-br from-[#0E9F6E] to-[#1A1A1A]">
+                    <div className="flex justify-between items-start">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wide text-white/90">Net Earnings</span>
+                      <span className="w-8 h-8 rounded-full bg-white/15 flex items-center justify-center"><PiggyBank className="w-4 h-4" /></span>
                     </div>
-                    <div className="text-xl font-black text-[#000000] mb-1">
-                      ₹{totalRevenueAmount.toLocaleString()}
+                    <div className="mt-5 text-[28px] leading-none font-black tracking-tight truncate">
+                      {netProfitAmount < 0 ? "− " : ""}₹{inr2(Math.abs(netProfitAmount))}
                     </div>
-                    <div className="text-[9px] text-[#000000] font-semibold">
-                      POS + manual combined
-                    </div>
+                    <div className="mt-2 text-[10px] font-extrabold uppercase tracking-wide text-white/85">GST + Non-GST − Expenses</div>
                   </div>
-
-                  <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
-                        Completed Bills
-                      </span>
-                      <div className="w-6 h-6 rounded-full bg-[#1A1A1A]/10 flex items-center justify-center">
-                        <Trophy className="w-3 h-3 text-[#1A1A1A] animate-swing" />
-                      </div>
+                  <div className="bg-white border border-[#C1272D]/30 rounded-2xl p-5 shadow-sm">
+                    <div className="flex justify-between items-start">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#000000]">GST Sales</span>
+                      <span className="w-8 h-8 rounded-full bg-[#C1272D]/10 text-[#C1272D] flex items-center justify-center"><IndianRupee className="w-4 h-4" /></span>
                     </div>
-                    <div className="text-xl font-black text-[#000000] mb-1">
-                      {totalOrdersCount}
-                    </div>
-                    <div className="text-[9px] text-[#000000] font-semibold">
-                      POS + manual bills
-                    </div>
+                    <div className="mt-5 text-[28px] leading-none font-black tracking-tight text-[#C1272D] truncate">₹{inr2(gstSalesAmount)}</div>
+                    <div className="mt-2 text-[10.5px] font-semibold text-[#000000]/70">{gstOrdersList.length} GST invoice{gstOrdersList.length === 1 ? "" : "s"}</div>
                   </div>
-
-                  <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
-                        Offline Bills
-                      </span>
-                      <div className="w-6 h-6 rounded-full bg-[#9E1B20]/10 flex items-center justify-center">
-                        <IndianRupee className="w-3 h-3 text-[#9E1B20] animate-bounce" />
-                      </div>
+                  <div className="bg-white border border-emerald-200 rounded-2xl p-5 shadow-sm">
+                    <div className="flex justify-between items-start">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#000000]">Non-GST Sales</span>
+                      <span className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center"><TrendingUp className="w-4 h-4" /></span>
                     </div>
-                    <div className="text-xl font-black text-[#000000] mb-1">
-                      ₹{offlineRevenue.toLocaleString()}
-                    </div>
-                    <div className="text-[9px] text-[#000000] font-semibold">
-                      Walk-in POS sales
-                    </div>
+                    <div className="mt-5 text-[28px] leading-none font-black tracking-tight text-emerald-600 truncate">+ ₹{inr2(nonGstSalesAmount)}</div>
+                    <div className="mt-2 text-[10.5px] font-semibold text-[#000000]/70">{nonGstOrdersList.length} retail bill{nonGstOrdersList.length === 1 ? "" : "s"}</div>
                   </div>
-
-                  <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
-                        Online Bills
-                      </span>
-                      <div className="w-6 h-6 rounded-full bg-[#1A1A1A]/10 flex items-center justify-center">
-                        <IndianRupee className="w-3 h-3 text-[#1A1A1A] animate-float" />
-                      </div>
+                  <div className="bg-white border border-[#C1272D]/30 rounded-2xl p-5 shadow-sm">
+                    <div className="flex justify-between items-start">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wide text-[#000000]">Total Expenses</span>
+                      <span className="w-8 h-8 rounded-full bg-[#C1272D]/10 text-[#C1272D] flex items-center justify-center"><TrendingDown className="w-4 h-4" /></span>
                     </div>
-                    <div className="text-xl font-black text-[#000000] mb-1">
-                      ₹{onlineRevenue.toLocaleString()}
-                    </div>
-                    <div className="text-[9px] text-[#000000] font-semibold">
-                      Online POS sales
-                    </div>
+                    <div className="mt-5 text-[28px] leading-none font-black tracking-tight text-[#B91C1C] truncate">− ₹{inr2(analyticsExpensesTotal)}</div>
+                    <button onClick={() => selectTab("expenses")} className="mt-2 text-[10.5px] font-bold text-[#B91C1C] underline cursor-pointer">
+                      Money out — Expense Tracker
+                    </button>
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 mb-8">
-                  {/* Row 2 */}
-                  <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
-                        Total Offline Bills
-                      </span>
-                      <div className="w-6 h-6 rounded-full bg-[#C1272D]/10 flex items-center justify-center">
-                        <ShoppingBag className="w-3 h-3 text-[#C1272D] animate-pulse" />
-                      </div>
-                    </div>
-                    <div className="text-xl font-black text-[#000000] mb-1">
-                      {offlineOrders}
-                    </div>
-                    <div className="text-[9px] text-[#000000] font-semibold">
-                      Walk-in POS orders
-                    </div>
+                {/* Calculation formula */}
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-black/10 rounded-2xl px-4 py-3 mb-4 text-[12.5px] text-[#4A4038]">
+                  <div className="flex flex-wrap items-center gap-3 min-w-0">
+                    <span className="rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wide text-indigo-700">Calculation Formula</span>
+                    <span>GST (₹{inr2(gstSalesAmount)}) + Non-GST (₹{inr2(nonGstSalesAmount)}) − Expenses (₹{inr2(analyticsExpensesTotal)})</span>
                   </div>
-
-                  <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
-                        Total Online Bills
-                      </span>
-                      <div className="w-6 h-6 rounded-full bg-[#1A1A1A]/10 flex items-center justify-center">
-                        <Globe className="w-3 h-3 text-[#1A1A1A] animate-float" />
-                      </div>
-                    </div>
-                    <div className="text-xl font-black text-[#000000] mb-1">
-                      {onlineOrders}
-                    </div>
-                    <div className="text-[9px] text-[#000000] font-semibold">
-                      Online channel orders
-                    </div>
-                  </div>
-
-                  <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
-                        Total Items Sold
-                      </span>
-                      <div className="w-6 h-6 rounded-full bg-[#C1272D]/10 flex items-center justify-center">
-                        <Package className="w-3 h-3 text-[#C1272D] animate-pop" />
-                      </div>
-                    </div>
-                    <div className="text-xl font-black text-[#000000] mb-1">
-                      {totalItemsSold}
-                    </div>
-                    <div className="text-[9px] text-[#000000] font-semibold">
-                      From completed bills
-                    </div>
-                  </div>
-
-                  <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
-                        Avg Order Value
-                      </span>
-                      <div className="w-6 h-6 rounded-full bg-[#9E1B20]/10 flex items-center justify-center">
-                        <Zap className="w-3 h-3 text-[#9E1B20] animate-pulse" />
-                      </div>
-                    </div>
-                    <div className="text-xl font-black text-[#000000] mb-1">
-                      ₹{Math.round(avgOrderValue).toLocaleString()}
-                    </div>
-                    <div className="text-[9px] text-[#000000] font-semibold">
-                      Per completed order
-                    </div>
-                  </div>
-
-                  <div className="bg-white border border-black/10 rounded-xl p-4 shadow-sm hover:shadow-md transition-all">
-                    <div className="flex justify-between items-start mb-3">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#000000]">
-                        Top Product
-                      </span>
-                      <div className="w-6 h-6 rounded-full bg-[#C1272D]/10 flex items-center justify-center">
-                        <Trophy className="w-3 h-3 text-[#C1272D] animate-pop" />
-                      </div>
-                    </div>
-                    <div
-                      className="text-xl font-black text-[#000000] mb-1 truncate"
-                      title={topProduct}
-                    >
-                      {topProduct}
-                    </div>
-                    <div className="text-[9px] text-[#000000] font-semibold">
-                      Most sold item
-                    </div>
-                  </div>
+                  <span className="font-semibold">
+                    = Net Profit: <b className={`font-mono text-[14px] ${netProfitAmount < 0 ? "text-[#B91C1C]" : "text-emerald-600"}`}>{netProfitAmount < 0 ? "−" : ""}₹{inr2(Math.abs(netProfitAmount))}</b>
+                  </span>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+                  <AnalyticsCard label="Total Revenue" tone="green" icon={<IndianRupee className="w-4 h-4" />}
+                    value={`₹${inr2(totalRevenueAmount)}`} sub={`GST (₹${Math.round(gstSalesAmount).toLocaleString("en-IN")}) + Non-GST (₹${Math.round(nonGstSalesAmount).toLocaleString("en-IN")})`} />
+                  <AnalyticsCard label="Completed Bills" tone="green" icon={<Trophy className="w-4 h-4" />} value={totalOrdersCount} sub="POS + manual bills" />
+                  <AnalyticsCard label="Offline Bills" tone="teal" icon={<IndianRupee className="w-4 h-4" />} value={`₹${inr2(offlineRevenue)}`} sub="Walk-in POS sales" />
+                  <AnalyticsCard label="Online Bills" tone="slate" icon={<IndianRupee className="w-4 h-4" />} value={`₹${inr2(onlineRevenue)}`} sub="Online POS sales" />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-4">
+                  <AnalyticsCard label="Total Offline Bills" icon={<ShoppingBag className="w-4 h-4" />} value={offlineOrders} sub="Walk-in POS orders" />
+                  <AnalyticsCard label="Total Online Bills" icon={<Globe className="w-4 h-4" />} value={onlineOrders} sub="Online channel orders" />
+                  <AnalyticsCard label="Total Items Sold" icon={<Package className="w-4 h-4" />} value={totalItemsSold} sub="From completed bills" />
+                  <AnalyticsCard label="Top Product" tone="pink" icon={<Trophy className="w-4 h-4" />} value={<span title={topProduct}>{topProduct}</span>} sub="Most sold item" />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-2">
+                  <AnalyticsCard label="Cash Received" tone="green" icon={<IndianRupee className="w-4 h-4" />} value={`₹${inr2(cashReceivedTotal)}`} sub={`${plural(cashOrdersList.length + splitOrdersList.filter((o) => (o.splitCash ?? 0) > 0).length, "bill")}`} />
+                  <AnalyticsCard label="GPay / UPI Received" icon={<IndianRupee className="w-4 h-4" />} value={`₹${inr2(gpayReceivedTotal)}`} sub={`${plural(gpayOrdersList.length + splitOrdersList.filter((o) => (o.splitUpi ?? 0) > 0).length, "bill")}`} />
+                  <AnalyticsCard label="Split Received" tone="pink" icon={<IndianRupee className="w-4 h-4" />} value={`₹${inr2(splitReceivedTotal)}`}
+                    sub={`${splitOrdersList.length} bill${splitOrdersList.length === 1 ? "" : "s"} - Cash ₹${inr2(sumSplit("splitCash"))} + UPI ₹${inr2(sumSplit("splitUpi"))}${sumSplit("splitCard") > 0 ? ` + Card ₹${inr2(sumSplit("splitCard"))}` : ""}`} />
+                  <AnalyticsCard label="Card Received" tone="violet" icon={<IndianRupee className="w-4 h-4" />} value={`₹${inr2(cardReceivedTotal)}`} sub={`${plural(cardOrdersList.length + splitOrdersList.filter((o) => (o.splitCard ?? 0) > 0).length, "bill")}`} />
+                </div>
+                <p className="mb-8 text-[11.5px] text-[#4A4038]">
+                  Split bills are already included in the Cash, GPay / UPI and Card boxes (the Split box shows how much of them came from split payments).
+                </p>
+
 
                 {/* Main Charts & Breakdowns */}
                 <div className="flex flex-col lg:grid lg:grid-cols-12 gap-6">
@@ -3990,158 +5200,240 @@ export default function POSBilling() {
         </footer>
       </main>
 
-      {/* "Receipt or WhatsApp?" Modal after Complete Sale */}
-      {saleCompletedPrompt && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[250] flex items-center justify-center p-4 animate-in fade-in duration-200">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border border-black/10 overflow-hidden transform scale-100 animate-in zoom-in-95 duration-200">
-            {/* Modal Header */}
-            <div className="bg-[#FAF7F2] p-6 border-b border-black/10 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-full bg-[#10B981]/15 text-[#059669] flex items-center justify-center">
-                  <ShieldCheck className="w-6 h-6" />
-                </div>
-                <div>
-                  <h3 className="font-black text-base text-[#000000] tracking-tight">
-                    Sale Completed!
-                  </h3>
-                  <p className="text-xs font-semibold text-[#6B5F52]">
-                    Order #{saleCompletedPrompt.orderId} &middot; ₹{saleCompletedPrompt.grandTotal.toLocaleString(undefined, { minimumFractionDigits: 2 })}
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => {
-                  setSaleCompletedPrompt(null);
-                  setShowPromptPhoneInput(false);
-                }}
-                className="w-8 h-8 rounded-lg bg-black/5 hover:bg-black/10 flex items-center justify-center text-[#000000] transition-colors cursor-pointer"
-                title="Close"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-6 space-y-6">
-              <div className="text-center">
-                <h4 className="text-lg font-black text-[#000000] tracking-tight">
-                  Receipt or WhatsApp?
-                </h4>
-                <p className="text-xs text-[#6B5F52] font-semibold mt-1">
-                  Choose how you would like to issue the bill to the customer
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Option 1: Receipt */}
-                <button
-                  onClick={() => {
-                    const orderId = saleCompletedPrompt.orderId;
-                    setSaleCompletedPrompt(null);
-                    setShowPromptPhoneInput(false);
-                    setActiveInvoiceId(orderId);
-                  }}
-                  className="group flex flex-col items-center justify-center p-5 rounded-xl border-2 border-black/10 hover:border-[#C1272D] bg-[#FFFFFF] hover:bg-[#C1272D]/5 transition-all text-center cursor-pointer shadow-xs"
-                >
-                  <div className="w-12 h-12 rounded-full bg-[#C1272D]/10 text-[#C1272D] group-hover:bg-[#C1272D] group-hover:text-white flex items-center justify-center transition-colors mb-3">
-                    <Printer className="w-6 h-6" />
-                  </div>
-                  <span className="font-black text-sm text-[#000000] group-hover:text-[#C1272D] uppercase tracking-wider">
-                    Receipt
-                  </span>
-                  <span className="text-[11px] font-semibold text-[#6B5F52] mt-1">
-                    Print or view detailed paper / digital receipt
-                  </span>
-                </button>
-
-                {/* Option 2: WhatsApp */}
-                <button
-                  onClick={() => {
-                    if (saleCompletedPrompt.customerPhone && saleCompletedPrompt.customerPhone.length === 10) {
-                      sendWhatsAppForSnapshot(
-                        saleCompletedPrompt.orderSnapshot,
-                        saleCompletedPrompt.customerPhone,
-                      );
-                      setSaleCompletedPrompt(null);
-                      setShowPromptPhoneInput(false);
-                    } else {
-                      setShowPromptPhoneInput(true);
-                    }
-                  }}
-                  className="group flex flex-col items-center justify-center p-5 rounded-xl border-2 border-black/10 hover:border-[#10B981] bg-[#FFFFFF] hover:bg-[#10B981]/5 transition-all text-center cursor-pointer shadow-xs"
-                >
-                  <div className="w-12 h-12 rounded-full bg-[#10B981]/10 text-[#10B981] group-hover:bg-[#10B981] group-hover:text-white flex items-center justify-center transition-colors mb-3">
-                    <svg className="w-6 h-6" viewBox="0 0 24 24" fill="currentColor">
-                      <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51a12.8 12.8 0 0 0-.57-.012c-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z" />
-                    </svg>
-                  </div>
-                  <span className="font-black text-sm text-[#000000] group-hover:text-[#10B981] uppercase tracking-wider">
-                    WhatsApp
-                  </span>
-                  <span className="text-[11px] font-semibold text-[#6B5F52] mt-1">
-                    {saleCompletedPrompt.customerPhone && saleCompletedPrompt.customerPhone.length === 10
-                      ? `Send to +91 ${saleCompletedPrompt.customerPhone}`
-                      : "Send bill via WhatsApp"}
-                  </span>
-                </button>
-              </div>
-
-              {/* Inline WhatsApp Phone Input */}
-              {showPromptPhoneInput && (
-                <div className="bg-[#FAF7F2] border border-black/10 rounded-xl p-4 space-y-3 animate-in fade-in duration-150">
-                  <label className="block text-[11px] font-bold text-[#000000] uppercase tracking-wider">
-                    Enter WhatsApp Mobile Number:
-                  </label>
-                  <div className="flex gap-2">
-                    <div className="flex items-center bg-white border border-black/10 rounded-lg px-3 text-xs font-bold text-[#6B5F52]">
-                      +91
+      {/* "Bill Generated" receipt after Complete Sale */}
+      {saleCompletedPrompt && (() => {
+        const snap = saleCompletedPrompt.orderSnapshot;
+        const money = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        const method = snap.paymentMethod ?? "CASH";
+        const modeBadge = method === "GPAY" ? "UPI" : method;
+        const channelLabel = snap.upiChannel ? UPI_CHANNELS.find((c) => c.key === snap.upiChannel)?.label : "";
+        const paidVia =
+          method === "CASH" ? "Cash" : method === "CARD" ? "Card" : method === "GPAY" ? `UPI${channelLabel ? ` · ${channelLabel}` : ""}` :
+          [snap.splitCash ? "Cash" : "", snap.splitUpi ? "UPI" : "", snap.splitCard ? "Card" : ""].filter(Boolean).join(" + ");
+        const received = method === "CASH" ? (snap.cashReceived && snap.cashReceived > 0 ? snap.cashReceived : snap.grandTotal) : snap.grandTotal;
+        const balanceDue = Math.max(0, Math.round((snap.grandTotal - received) * 100) / 100);
+        const change = method === "CASH" ? Math.max(0, Math.round((received - snap.grandTotal) * 100) / 100) : 0;
+        const close = () => {
+          setSaleCompletedPrompt(null);
+          setShowPromptPhoneInput(false);
+          setSavedLoyaltyNote("");
+          setSavedMembershipMsg(null);
+        };
+        const row = "flex items-center justify-between gap-4 text-[14px]";
+        return (
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[250] flex items-center justify-center p-4 animate-in fade-in duration-200">
+            <div className="bg-white rounded-3xl shadow-2xl w-full max-w-[540px] max-h-[94vh] overflow-y-auto border border-black/10 animate-in zoom-in-95 duration-200">
+              {/* Header */}
+              <div className="px-7 pt-7 pb-4 border-b border-black/10">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <h3 className="text-[28px] font-black tracking-tight text-black">Bill Generated</h3>
+                      <span className="rounded-md bg-black/5 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-black">
+                        {snap.applyGST ? `GST ${snap.gstPercentage}%` : "Non-GST"}
+                      </span>
                     </div>
-                    <input
-                      type="tel"
-                      maxLength={10}
-                      placeholder="10-digit number"
-                      className="flex-1 bg-white border border-black/10 focus:border-[#10B981] rounded-lg px-3 py-2 text-xs font-bold text-[#000000] focus:outline-none"
-                      value={promptPhone}
-                      onChange={(e) => setPromptPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
-                      autoFocus
-                    />
-                    <button
-                      onClick={() => {
-                        if (!promptPhone || promptPhone.length !== 10) {
-                          alert("Please enter a valid 10-digit mobile number.");
-                          return;
-                        }
-                        sendWhatsAppForSnapshot(saleCompletedPrompt.orderSnapshot, promptPhone);
-                        setSaleCompletedPrompt(null);
-                        setShowPromptPhoneInput(false);
-                      }}
-                      disabled={promptPhone.length !== 10}
-                      className="bg-[#10B981] hover:bg-[#059669] text-white px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer shrink-0"
-                    >
-                      Send Bill
-                    </button>
+                    <p className="mt-1 font-mono text-[12px] font-semibold tracking-wide text-[#C1272D]">#{saleCompletedPrompt.orderId}</p>
+                  </div>
+                  <button onClick={close} className="w-9 h-9 rounded-lg hover:bg-black/5 flex items-center justify-center text-slate-600 cursor-pointer" title="Close" aria-label="Close">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-7 space-y-5">
+                {/* Payment receipt */}
+                <div className="rounded-2xl border border-black/10 p-6">
+                  <div className="flex items-center justify-between border-b border-black/10 pb-3 mb-4">
+                    <span className="text-[11px] font-black uppercase tracking-[0.14em] text-slate-500">Payment Receipt</span>
+                    <span className="rounded-md bg-[#C1272D]/10 px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-[#C1272D]">{modeBadge}</span>
+                  </div>
+                  <div className="space-y-2 pb-4 border-b border-dashed border-black/15">
+                    <div className={row}><span className="text-slate-600">Subtotal</span><b className="text-black">{money(snap.subtotal)}</b></div>
+                    {snap.discount > 0 && (
+                      <div className={row}><span className="text-slate-600">Discount</span><b className="text-emerald-700">− {money(snap.discount)}</b></div>
+                    )}
+                    {(snap.deliveryFee ?? 0) > 0 && (
+                      <div className={row}><span className="text-slate-600">Delivery</span><b className="text-black">{money(snap.deliveryFee ?? 0)}</b></div>
+                    )}
+                    <div className={row}>
+                      <span className="text-slate-600">{snap.applyGST ? `GST (${snap.gstPercentage}%)` : "GST"}</span>
+                      <b className="text-black">{snap.applyGST ? money(snap.gstAmount) : "Non-GST bill"}</b>
+                    </div>
+                  </div>
+                  <div className="space-y-3 pt-4">
+                    <div className="flex items-center justify-between gap-4">
+                      <span className="text-[15px] font-semibold text-slate-600">Grand Total</span>
+                      <b className="text-[28px] font-black text-black">{money(snap.grandTotal)}</b>
+                    </div>
+                    <div className={row}><span className="text-slate-600">Paid Via:</span><b className="text-black">{paidVia}</b></div>
+                    {method === "SPLIT" && (
+                      <div className="rounded-lg bg-black/[0.03] px-3 py-2 text-[12.5px] text-slate-600 space-y-1">
+                        {!!snap.splitCash && <div className="flex justify-between"><span>Cash</span><b className="text-black">{money(snap.splitCash)}</b></div>}
+                        {!!snap.splitUpi && <div className="flex justify-between"><span>UPI</span><b className="text-black">{money(snap.splitUpi)}</b></div>}
+                        {!!snap.splitCard && <div className="flex justify-between"><span>Card</span><b className="text-black">{money(snap.splitCard)}</b></div>}
+                      </div>
+                    )}
+                    <div className={row}><span className="text-slate-600">Amount Paid:</span><b className="text-black">{money(received)}</b></div>
+                    <div className={row}>
+                      <span className="text-slate-600">Balance Due:</span>
+                      <b className={balanceDue > 0 ? "text-[#C1272D]" : "text-emerald-600"}>{money(balanceDue)}</b>
+                    </div>
+                    {method === "CASH" && (
+                      <div className="flex items-center justify-between rounded-xl bg-black/[0.05] px-5 py-4">
+                        <span className="text-[14px] font-extrabold text-[#6B5F52]">Change Returned</span>
+                        <b className="text-[22px] font-black text-[#6B5F52]">{money(change)}</b>
+                      </div>
+                    )}
+                    {savedLoyaltyNote && (
+                      <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-[12.5px] font-semibold text-emerald-800">
+                        ⭐ {savedLoyaltyNote}
+                      </div>
+                    )}
+                    {savedMembershipMsg && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const msg = savedMembershipMsg;
+                          const w = window.open(waLink(msg.phone, msg.text), "_blank", "noopener,noreferrer");
+                          markMessageAction(msg.id, w ? "sent" : "failed").catch(() => {});
+                          setMship((d) => ({ ...d, messages: d.messages.map((x) => (x.id === msg.id ? { ...x, status: w ? "sent" : "failed" } : x)) }));
+                          setSavedMembershipMsg(null);
+                        }}
+                        className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#10B981] px-4 py-3 text-[12.5px] font-extrabold uppercase tracking-wide text-white hover:bg-[#059669]"
+                      >
+                        <MessageCircle className="h-4 w-4" /> Send the membership message on WhatsApp
+                      </button>
+                    )}
                   </div>
                 </div>
-              )}
 
-              {/* Bottom dismiss button */}
-              <div className="pt-2 border-t border-black/10 flex justify-end">
-                <button
-                  onClick={() => {
-                    setSaleCompletedPrompt(null);
-                    setShowPromptPhoneInput(false);
-                  }}
-                  className="w-full sm:w-auto px-6 py-2.5 bg-black/5 hover:bg-black/10 text-[#000000] font-bold text-xs rounded-lg uppercase tracking-wider transition-colors cursor-pointer"
-                >
-                  Done / Next Sale
-                </button>
+                {/* Actions */}
+                <div className="grid grid-cols-2 gap-3">
+                  <button
+                    onClick={() => setPrintSettingsFor(saleCompletedPrompt.orderId)}
+                    className="flex items-center justify-center gap-2 rounded-xl border border-black/15 bg-white h-12 whitespace-nowrap px-3 text-[12px] font-extrabold uppercase tracking-wide text-black hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4 shrink-0 text-[#C1272D]" /> Print Receipt
+                  </button>
+                  <button
+                    onClick={() => {
+                      const orderId = saleCompletedPrompt.orderId;
+                      close();
+                      setActiveInvoiceId(orderId);
+                    }}
+                    className="flex items-center justify-center gap-2 rounded-xl border border-black/15 bg-white h-12 whitespace-nowrap px-3 text-[12px] font-extrabold uppercase tracking-wide text-black hover:bg-slate-50 cursor-pointer"
+                  >
+                    <Eye className="w-4 h-4 shrink-0 text-[#C1272D]" /> View
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (saleCompletedPrompt.customerPhone && saleCompletedPrompt.customerPhone.length === 10) {
+                        sendWhatsAppForSnapshot(snap, saleCompletedPrompt.customerPhone);
+                        close();
+                      } else {
+                        setShowPromptPhoneInput(true);
+                      }
+                    }}
+                    className="flex items-center justify-center gap-2 rounded-xl bg-[#10B981] h-12 whitespace-nowrap px-3 text-[12px] font-extrabold uppercase tracking-wide text-white hover:bg-[#059669] cursor-pointer"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" /> WhatsApp Invoice
+                  </button>
+                  <button
+                    onClick={close}
+                    className="flex items-center justify-center gap-2 rounded-xl bg-black h-12 whitespace-nowrap px-3 text-[12px] font-extrabold uppercase tracking-wide text-white hover:bg-slate-800 cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4 shrink-0" /> New Sale
+                  </button>
+                </div>
+
+                {/* Inline WhatsApp phone input, when the bill has no number */}
+                {showPromptPhoneInput && (
+                  <div className="bg-[#FAF7F2] border border-black/10 rounded-xl p-4 space-y-3 animate-in fade-in duration-150">
+                    <label className="block text-[11px] font-bold text-black uppercase tracking-wider">Enter WhatsApp Mobile Number:</label>
+                    <div className="flex gap-2">
+                      <div className="flex items-center bg-white border border-black/10 rounded-lg px-3 text-xs font-bold text-[#6B5F52]">+91</div>
+                      <input
+                        type="tel"
+                        maxLength={10}
+                        placeholder="10-digit number"
+                        className="flex-1 bg-white border border-black/10 focus:border-[#10B981] rounded-lg px-3 py-2 text-xs font-bold text-black focus:outline-none"
+                        value={promptPhone}
+                        onChange={(e) => setPromptPhone(e.target.value.replace(/\D/g, "").slice(0, 10))}
+                        autoFocus
+                      />
+                      <button
+                        onClick={() => {
+                          if (!promptPhone || promptPhone.length !== 10) {
+                            alert("Please enter a valid 10-digit mobile number.");
+                            return;
+                          }
+                          sendWhatsAppForSnapshot(snap, promptPhone);
+                          close();
+                        }}
+                        disabled={promptPhone.length !== 10}
+                        className="bg-[#10B981] hover:bg-[#059669] text-white px-4 py-2 rounded-lg text-xs font-bold uppercase tracking-wider transition-colors disabled:opacity-50 cursor-pointer shrink-0"
+                      >
+                        Send Bill
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Items sold */}
+                <div className="rounded-2xl border border-black/10 p-6">
+                  <p className="text-[11px] font-black uppercase tracking-[0.14em] text-slate-500 border-b border-black/10 pb-3 mb-3">Items Sold</p>
+                  <ul className="space-y-2.5">
+                    {(snap.soldItems ?? []).map((it, i) => (
+                      <li key={i} className="flex items-baseline justify-between gap-3 text-[14px]">
+                        <span className="min-w-0 text-black font-semibold">
+                          {it.name}
+                          <span className="ml-2 text-[11.5px] font-semibold text-slate-400">× {it.qty} {it.qty === 1 ? "piece" : "pieces"}</span>
+                          {it.free && <span className="ml-2 rounded bg-emerald-50 px-1.5 py-0.5 text-[9px] font-extrabold uppercase text-emerald-700">Free gift</span>}
+                        </span>
+                        <b className="shrink-0 text-black">{it.free ? "FREE" : money(it.price * it.qty)}</b>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        );
+      })()}
+
+      {printSettingsFor && (
+        <PrintSettingsModal
+          onCancel={() => setPrintSettingsFor(null)}
+          onPrint={(p) => {
+            window.open(`/invoice/${printSettingsFor}?print=true&type=${p.type}&size=${p.size}`, "_blank");
+            setPrintSettingsFor(null);
+          }}
+        />
       )}
 
       {/* Invoice Modal */}
+      {detailOrderId && (() => {
+        const o = orders.find((x) => x.id === detailOrderId);
+        if (!o) return null;
+        return (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/55 p-4" onClick={() => setDetailOrderId(null)}>
+            <div className="w-full max-w-[680px] max-h-[92vh] overflow-y-auto rounded-3xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-start justify-between border-b border-black/10 px-8 py-6">
+                <div>
+                  <h3 className="text-[22px] font-black text-black">Order Details</h3>
+                  <p className="mt-0.5 text-[14px] font-medium text-slate-700">{o.id}</p>
+                </div>
+                <button onClick={() => setDetailOrderId(null)} aria-label="Close" className="text-slate-700 hover:text-black cursor-pointer">
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <OrderBody o={o} />
+            </div>
+          </div>
+        );
+      })()}
+
       {activeInvoiceId && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[200] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-200">
           <div className="bg-[#F5EFE6] rounded-2xl shadow-2xl w-full max-w-4xl h-[90vh] sm:h-[85vh] flex flex-col overflow-hidden transform scale-100 animate-in zoom-in-95 duration-200">
@@ -4155,7 +5447,7 @@ export default function POSBilling() {
                   onClick={() => {
                     const id = activeInvoiceId;
                     if (!id) return;
-                    window.open(`/invoice/${id}?print=true`, "_blank");
+                    setPrintSettingsFor(id);
                   }}
                   className="flex items-center gap-1.5 px-3 h-8 bg-[#C1272D] text-white hover:bg-[#9E1B20] rounded-md text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer shadow-sm"
                   title="Print / Save PDF"
@@ -4194,8 +5486,9 @@ export default function POSBilling() {
                 </button>
               </div>
             </div>
-            <div className="flex-1 w-full bg-[#F5EFE6] overflow-hidden relative">
+            <div className="flex-1 w-full bg-[#F7F7F7] overflow-hidden relative">
               <iframe
+                key={activeInvoiceId}
                 src={`/invoice/${activeInvoiceId}`}
                 className="w-full h-full border-none absolute inset-0"
                 title={`Invoice ${activeInvoiceId}`}
