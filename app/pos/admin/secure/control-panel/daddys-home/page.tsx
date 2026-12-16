@@ -2835,19 +2835,6 @@ export default function POSBilling() {
                         <Trash2 className="w-3.5 h-3.5" /> Clear Order
                       </button>
                       <button
-                        onClick={() => {
-                          setNewCatName("");
-                          setNewCatDesc("");
-                          setNewCatPrice("");
-                          setCatalogTargetRowId(null);
-                          setShowCatalogModal(true);
-                        }}
-                        className="text-[10px] font-bold text-[#000000] bg-[#FFFFFF] hover:bg-[#FFFFFF] border border-black/10 px-4 py-2 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <PackagePlus className="w-3.5 h-3.5 text-[#C1272D]" />{" "}
-                        Add To Catalog
-                      </button>
-                      <button
                         onClick={addItem}
                         className="text-[10px] font-bold text-[#C1272D] bg-[#C1272D]/5 hover:bg-[#C1272D]/10 border border-[#C1272D]/20 px-4 py-2 rounded-lg uppercase tracking-wider flex items-center gap-1.5 transition-colors cursor-pointer"
                       >
