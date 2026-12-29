@@ -403,7 +403,6 @@ function OrderBody({ o }: { o: CompletedOrder }) {
                 <div className="grid grid-cols-2 gap-x-8 gap-y-6">
                   <div><p className={lab}>Customer name</p><p className="mt-1 text-[15px] text-black">{o.customerName || "Guest"}</p></div>
                   <div><p className={lab}>Contact number</p><p className="mt-1 text-[15px] text-black">{o.customerPhone || "N/A"}</p></div>
-                  <div><p className={lab}>Address</p><p className="mt-1 text-[15px] text-black">N/A</p></div>
                   <div><p className={lab}>Order source</p><p className="mt-1 text-[15px] text-black">{o.source}</p></div>
                   <div>
                     <p className={lab}>Bill type</p>
